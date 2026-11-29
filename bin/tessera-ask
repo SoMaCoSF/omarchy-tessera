@@ -1,0 +1,42 @@
+#!/bin/bash
+
+# somacomarchy.tessera ask: one question to the running server's model.
+#
+# Usage: tessera-ask <port> <prompt...>
+# Prints the assistant's reply text on stdout (plain text, no JSON).
+# The model name is read from GET /v1/models — the panel never invents
+# one. Non-streaming: tessera serves POST /v1/chat/completions in the
+# OpenAI shape; the reply is choices[0].message.content.
+
+port="${1:-8080}"
+shift || true
+prompt="$*"
+
+if [[ -z $prompt ]]; then
+  echo "tessera-ask: empty prompt"
+  exit 0
+fi
+if ! command -v jq >/dev/null 2>&1; then
+  echo "tessera-ask: jq not found on PATH"
+  exit 0
+fi
+
+model="$(curl -sf -m 3 "http://127.0.0.1:$port/v1/models" 2>/dev/null \
+  | jq -r '.data[0].id // ""' 2>/dev/null || echo '')"
+if [[ -z $model ]]; then
+  echo "tessera-ask: no model answering on port $port — is the server up?"
+  exit 0
+fi
+
+body="$(jq -n --arg model "$model" --arg content "$prompt" \
+  '{model: $model, messages: [{role: "user", content: $content}]}')"
+
+reply="$(curl -sf -m 300 -X POST "http://127.0.0.1:$port/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d "$body" 2>/dev/null \
+  | jq -r '.choices[0].message.content // .error.message // ""' 2>/dev/null || echo '')"
+
+if [[ -z $reply ]]; then
+  echo "tessera-ask: the server returned no reply (see ~/.local/state/omarchy/tessera/serve.log if the plugin started it)"
+  exit 0
+fi
+printf '%s\n' "$reply"

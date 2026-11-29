@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>somacomarchy.tessera — Tessera, seated in Omarchy</title>
+<style>
+:root{--paper:#08090A;--panel:#101214;--ink:#E8E6E1;--muted:#9A978E;--soft:#565A60;--rule:#2A2D31;--gold:#C9A227}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);
+font-family:ui-monospace,'IBM Plex Mono',Menlo,Consolas,monospace}
+.wrap{max-width:1200px;margin:0 auto;padding:32px 24px 64px}
+.eyebrow{color:var(--muted);font-size:12px;letter-spacing:.14em;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+h1{font-size:34px;letter-spacing:.03em;margin:18px 0 8px}
+.claim{color:var(--muted);font-size:15px;line-height:1.55;max-width:76ch}
+.claim b{color:var(--ink)}
+.plate{border:1px solid var(--rule);background:var(--panel);padding:12px;margin:28px 0 8px}
+.plate svg{display:block;width:100%;height:auto}
+.stages{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 12px}
+.stages button{background:var(--panel);color:var(--muted);border:1px solid var(--rule);
+font:inherit;font-size:12px;letter-spacing:.08em;padding:10px 14px;cursor:pointer}
+.stages button:hover{color:var(--ink);border-color:var(--soft)}
+.stages button[aria-pressed="true"]{color:var(--ink);border-color:var(--ink)}
+.drawer{border:1px solid var(--rule);background:var(--panel);padding:20px 22px;min-height:132px}
+.drawer h2{font-size:14px;letter-spacing:.1em;margin:0 0 10px}
+.drawer p{color:var(--muted);font-size:13.5px;line-height:1.6;margin:0 0 10px;max-width:88ch}
+.drawer p.rcpt{color:var(--soft);font-size:12px}
+.install{display:inline-block;background:var(--panel);border:1px solid var(--rule);
+padding:12px 18px;font-size:13.5px;margin:18px 0 6px;color:var(--ink)}
+.status{border:1px solid var(--gold);color:var(--gold);padding:12px 16px;font-size:13px;line-height:1.55;margin:22px 0}
+.links{color:var(--muted);font-size:13px;line-height:1.9}
+a{color:var(--ink)}
+footer{color:var(--soft);font-size:12px;line-height:1.7;border-top:1px solid var(--rule);margin-top:36px;padding-top:16px}
+@media (prefers-reduced-motion: no-preference){.plate svg{transition:opacity .2s}}
+
+.hero{text-align:center;padding:28px 0 4px}
+.hero .hex{font-size:40px;color:var(--ink)}
+.hero h1{font-size:44px;margin:10px 0 6px}
+.hero .claim{margin:0 auto}
+.center{text-align:center}
+</style></head><body><div class="wrap">
+<div class="hero">
+<div class="hex">&#x2B21;</div>
+<h1>somacomarchy.tessera</h1>
+<p class="claim"><b>A bridge, not a container.</b> Your local Tessera inference server, seated in the
+Omarchy desktop — live state in the bar, a panel to start it, stop it, and ask the loaded model.
+The engine stays a native process beside the shell.</p>
+<div class="install">omarchy plugin add &lt;this-repo&gt; --enable</div>
+</div>
+<div class="plate"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1024" width="100%" font-family="ui-monospace, 'IBM Plex Mono', Menlo, Consolas, monospace">
+<title>Tessera Bridge — SOM-DOC-10954</title>
+<rect x="0" y="0" width="1440" height="1024" fill="#08090A"/>
+<text x="64" y="60" font-size="12" fill="#9A978E" text-anchor="start" letter-spacing="0.12em" >SOM-DOC-10954 · SOMACOMARCHY.TESSERA · OMARCHY PLUGIN</text>
+<text x="1376" y="60" font-size="12" fill="#9A978E" text-anchor="end" letter-spacing="0.12em" >V0.1.0 · INITIAL BUILD</text>
+<text x="64" y="108" font-size="32" fill="#E8E6E1" text-anchor="start" font-weight="700" letter-spacing="0.04em" >TESSERA, SEATED IN OMARCHY</text>
+<text x="64" y="144" font-size="14" fill="#9A978E" text-anchor="start" >A desktop surface for a local inference engine: state in the bar, a panel on summon, the engine native beside the shell.</text>
+<line x1="64" y1="168" x2="1376" y2="168" stroke="#2A2D31" stroke-width="1"/>
+<text x="64" y="200" font-size="12" fill="#565A60" text-anchor="start" letter-spacing="0.14em" >IN THE SHELL — QUICKSHELL</text>
+<rect x="64" y="216" width="400" height="208" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="88" y="252" font-size="14" fill="#E8E6E1" text-anchor="start" font-weight="700" >01 · OMARCHY SHELL</text>
+<text x="88" y="276" font-size="11" fill="#565A60" text-anchor="start" letter-spacing="0.1em" >QUICKSHELL DESKTOP</text>
+<text x="88" y="308" font-size="12" fill="#9A978E" text-anchor="start" >Hosts third-party plugins from</text>
+<text x="88" y="328" font-size="12" fill="#9A978E" text-anchor="start" >~/.config/omarchy/plugins/.</text>
+<text x="88" y="368" font-size="12" fill="#9A978E" text-anchor="start" >Reads records; invents nothing.</text>
+<text x="88" y="388" font-size="12" fill="#9A978E" text-anchor="start" >Bar, lock, notifications:</text>
+<text x="88" y="408" font-size="12" fill="#9A978E" text-anchor="start" >upstream, untouched.</text>
+<line x1="464" y1="320" x2="520" y2="320" stroke="#9A978E" stroke-width="2"/>
+<polygon points="528,320 518,315 518,325" fill="#9A978E"/>
+<rect x="528" y="216" width="848" height="208" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<polygon points="566,246 561,255 551,255 546,246 551,237 561,237" fill="none" stroke="#E8E6E1" stroke-width="2"/>
+<text x="576" y="252" font-size="14" fill="#E8E6E1" text-anchor="start" font-weight="700" >02 · THE PLUGIN — SOMACOMARCHY.TESSERA</text>
+<text x="552" y="276" font-size="11" fill="#565A60" text-anchor="start" letter-spacing="0.1em" >ONE MANIFEST · THREE KINDS · KEEPLOADED</text>
+<rect x="552" y="292" width="256" height="116" fill="#141619" stroke="#2A2D31" stroke-width="1"/>
+<text x="568" y="318" font-size="12" fill="#E8E6E1" text-anchor="start" font-weight="700" letter-spacing="0.08em" >SERVICE</text>
+<text x="568" y="342" font-size="11" fill="#9A978E" text-anchor="start" >Owns lifecycle.</text>
+<text x="568" y="356" font-size="11" fill="#9A978E" text-anchor="start" >Polls the probe.</text>
+<text x="568" y="370" font-size="11" fill="#9A978E" text-anchor="start" >Starts nothing</text>
+<text x="568" y="384" font-size="11" fill="#9A978E" text-anchor="start" >at login.</text>
+<rect x="824" y="292" width="256" height="116" fill="#141619" stroke="#2A2D31" stroke-width="1"/>
+<text x="840" y="318" font-size="12" fill="#E8E6E1" text-anchor="start" font-weight="700" letter-spacing="0.08em" >BAR-WIDGET</text>
+<text x="840" y="342" font-size="11" fill="#9A978E" text-anchor="start" >Dot + model id</text>
+<text x="840" y="356" font-size="11" fill="#9A978E" text-anchor="start" >when serving.</text>
+<text x="840" y="370" font-size="11" fill="#9A978E" text-anchor="start" >Dimmed: stopped.</text>
+<text x="840" y="384" font-size="11" fill="#9A978E" text-anchor="start" >Cross: no binary.</text>
+<text x="840" y="398" font-size="11" fill="#9A978E" text-anchor="start" >Click summons panel.</text>
+<rect x="1096" y="292" width="256" height="116" fill="#141619" stroke="#2A2D31" stroke-width="1"/>
+<text x="1112" y="318" font-size="12" fill="#E8E6E1" text-anchor="start" font-weight="700" letter-spacing="0.08em" >PANEL</text>
+<text x="1112" y="342" font-size="11" fill="#9A978E" text-anchor="start" >Server state, port,</text>
+<text x="1112" y="356" font-size="11" fill="#9A978E" text-anchor="start" >models, size report.</text>
+<text x="1112" y="370" font-size="11" fill="#9A978E" text-anchor="start" >Recipe picker,</text>
+<text x="1112" y="384" font-size="11" fill="#9A978E" text-anchor="start" >Start / Stop.</text>
+<text x="1112" y="398" font-size="11" fill="#9A978E" text-anchor="start" >Ask box -&#62; the model.</text>
+<line x1="264" y1="424" x2="264" y2="440" stroke="#9A978E" stroke-width="2"/>
+<polygon points="264,448 259,438 269,438" fill="#9A978E"/>
+<rect x="64" y="448" width="1312" height="44" fill="none" stroke="#C9A227" stroke-width="2"/>
+<text x="720" y="476" font-size="13" fill="#C9A227" text-anchor="middle" font-weight="700" letter-spacing="0.06em" >THE SEAM — QML READS ONE JSON RECORD · THE MODEL NEVER RUNS IN THE SHELL</text>
+<line x1="264" y1="492" x2="264" y2="508" stroke="#9A978E" stroke-width="2"/>
+<polygon points="264,516 259,506 269,506" fill="#9A978E"/>
+<rect x="64" y="516" width="400" height="208" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="88" y="552" font-size="14" fill="#E8E6E1" text-anchor="start" font-weight="700" >03 · BRIDGE SCRIPTS — BIN/</text>
+<text x="88" y="588" font-size="12" fill="#9A978E" text-anchor="start" >tessera-probe -&#62; one JSON</text>
+<text x="88" y="608" font-size="12" fill="#9A978E" text-anchor="start" >  status object (the record)</text>
+<text x="88" y="628" font-size="12" fill="#9A978E" text-anchor="start" >tessera-serve -&#62; start / stop:</text>
+<text x="88" y="648" font-size="12" fill="#9A978E" text-anchor="start" >  --port 0 + --port-file</text>
+<text x="88" y="668" font-size="12" fill="#9A978E" text-anchor="start" >tessera-ask -&#62; POST one prompt;</text>
+<text x="88" y="688" font-size="12" fill="#9A978E" text-anchor="start" >  the reply lands in the panel</text>
+<line x1="464" y1="620" x2="520" y2="620" stroke="#9A978E" stroke-width="2"/>
+<polygon points="528,620 518,615 518,625" fill="#9A978E"/>
+<rect x="528" y="516" width="400" height="208" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="552" y="552" font-size="14" fill="#E8E6E1" text-anchor="start" font-weight="700" >04 · TESSERAX SERVER</text>
+<text x="552" y="588" font-size="12" fill="#9A978E" text-anchor="start" >Loopback only: 127.0.0.1.</text>
+<text x="552" y="608" font-size="12" fill="#9A978E" text-anchor="start" >Port found again via the</text>
+<text x="552" y="628" font-size="12" fill="#9A978E" text-anchor="start" >port-file; a hand-started</text>
+<text x="552" y="648" font-size="12" fill="#9A978E" text-anchor="start" >server is found on :8080.</text>
+<text x="552" y="668" font-size="12" fill="#9A978E" text-anchor="start" >GET /health · /version · /v1/models</text>
+<text x="552" y="688" font-size="12" fill="#9A978E" text-anchor="start" >POST /v1/chat/completions</text>
+<line x1="928" y1="620" x2="984" y2="620" stroke="#9A978E" stroke-width="2"/>
+<polygon points="992,620 982,615 982,625" fill="#9A978E"/>
+<rect x="992" y="516" width="384" height="208" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="1016" y="552" font-size="14" fill="#E8E6E1" text-anchor="start" font-weight="700" >05 · TESSERA ENGINE</text>
+<text x="1016" y="588" font-size="12" fill="#9A978E" text-anchor="start" >recipe -&#62; typed graph</text>
+<text x="1016" y="608" font-size="12" fill="#9A978E" text-anchor="start" >-&#62; planned -&#62; codegen</text>
+<text x="1016" y="628" font-size="12" fill="#9A978E" text-anchor="start" >Optimized per hardware:</text>
+<text x="1016" y="648" font-size="12" fill="#9A978E" text-anchor="start" >CUDA · ROCm · Metal · CPU</text>
+<text x="1016" y="688" font-size="12" fill="#9A978E" text-anchor="start" >Upstream: kindlingai/tessera</text>
+<rect x="64" y="748" width="1312" height="64" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="88" y="776" font-size="12" fill="#E8E6E1" text-anchor="start" font-weight="700" letter-spacing="0.12em" >THE SEAT LAW</text>
+<text x="280" y="776" font-size="12" fill="#9A978E" text-anchor="start" >Bridge, not container (SOM-DOC-10951): Tessera stays a native binary on its own seat;</text>
+<text x="280" y="800" font-size="12" fill="#9A978E" text-anchor="start" >the plugin is bar-widget state, a panel seat, menu data, three scripts. Upstream shell, PAM, lock: untouched.</text>
+<rect x="64" y="836" width="640" height="112" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="88" y="864" font-size="12" fill="#E8E6E1" text-anchor="start" font-weight="700" letter-spacing="0.1em" >VM-PROVEN — BUILD MACHINE</text>
+<text x="88" y="888" font-size="11" fill="#9A978E" text-anchor="start" >Bridge logic exercised end-to-end against a test</text>
+<text x="88" y="904" font-size="11" fill="#9A978E" text-anchor="start" >double of Tessera's documented HTTP responses.</text>
+<text x="88" y="920" font-size="11" fill="#9A978E" text-anchor="start" >Tessera itself (harvest SOM-DOC-10952): 75/75 tests,</text>
+<text x="88" y="936" font-size="11" fill="#9A978E" text-anchor="start" >graph equality measured at pin 6169aa40.</text>
+<rect x="736" y="836" width="640" height="112" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="760" y="864" font-size="12" fill="#E8E6E1" text-anchor="start" font-weight="700" letter-spacing="0.1em" >OWED — OMEN ACCEPTANCE PENDING</text>
+<text x="760" y="888" font-size="11" fill="#9A978E" text-anchor="start" >omarchy plugin validate: not yet run.</text>
+<text x="760" y="904" font-size="11" fill="#9A978E" text-anchor="start" >QML load under the real shell: unproven.</text>
+<text x="760" y="920" font-size="11" fill="#9A978E" text-anchor="start" >Live tesserax end-to-end (start, first token):</text>
+<text x="760" y="936" font-size="11" fill="#9A978E" text-anchor="start" >owed on OMEN-01-class hardware.</text>
+<line x1="64" y1="972" x2="1376" y2="972" stroke="#2A2D31" stroke-width="1"/>
+<text x="64" y="996" font-size="12" fill="#9A978E" text-anchor="start" >INSTALL: omarchy plugin add &#60;repo&#62; --enable</text>
+<text x="1376" y="996" font-size="13" fill="#C9A227" text-anchor="end" font-weight="700" letter-spacing="0.08em" >BRIDGE, NOT CONTAINER.</text>
+</svg>
+</div>
+<div class="status">STATUS — INITIAL BUILD (v0.1.0, 2026-11-29). Bridge logic proven on the build VM against a
+test double of Tessera's documented HTTP API. Acceptance on a real Omarchy shell (OMEN-01-class)
+is still pending: plugin validate, QML load, and a live tesserax run are owed, and are stated
+as owed — not implied done.</div>
+<p class="links">
+Upstream: <a href="https://github.com/kindlingai/tessera">github.com/kindlingai/tessera</a> — Tessera, by Kindling AI<br>
+Interactive plate: <a href="infographic/tessera-bridge.html">infographic/tessera-bridge.html</a> ·
+Motion: <a href="infographic/tessera-bridge.mp4">MP4</a> / <a href="infographic/tessera-bridge.gif">GIF</a><br>
+Requires: Omarchy 4.5.0+, <i>tesserax</i> on PATH, curl + jq. Loopback only; nothing starts at login.
+</p>
+<footer>Plugin: MIT © 2026 SoMaCoSF (LICENSE). Tessera: MIT © 2026 Matt Mastracci — full attribution in NOTICE.
+This plugin contains no copied Tessera code; it invokes the external tesserax binary and its documented
+local API, wired from the Tessera source at pinned commit 6169aa403baba348e8b41a57139134e75a06880c.
+Architecture record: SOM-DOC-10954 · Seat law: SOM-DOC-10951 · Harvest: SOM-DOC-10952.</footer>
+</div></body></html>

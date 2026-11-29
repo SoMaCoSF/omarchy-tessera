@@ -1,0 +1,85 @@
+#!/bin/bash
+
+# somacomarchy.tessera serve guard: start/stop the local tessera server.
+#
+# Same honesty contract as the Imbue seat launcher: with no tesserax
+# binary on PATH this says so once, in the journal, and exits 0 — the
+# plugin must never break a login or a shell session.
+#
+# The server is started exactly the way tessera's own MCP front end
+# starts it (frontend/cli/src/mcp.rs at the pinned commit):
+#   tesserax --recipe <recipe> serve --host 127.0.0.1 --port 0 \
+#     --port-file $STATE/omarchy/tessera/port
+# Port 0 = kernel-assigned; the bound port lands in the port file, which
+# is how the probe finds the server again. Loopback only: this plugin
+# never exposes the server on the network.
+#
+# Usage: tessera-serve start [recipe] | stop | status
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+port_file="$state_dir/port"
+pid_file="$state_dir/serve.pid"
+log_file="$state_dir/serve.log"
+
+say() {
+  echo "tessera-serve: $1" | systemd-cat -t tessera-serve 2>/dev/null || true
+  echo "tessera-serve: $1"
+}
+
+alive_pid() {
+  local p=""
+  if [[ -f $pid_file ]]; then
+    read -r p < "$pid_file" || p=""
+  fi
+  if [[ -n $p ]] && kill -0 "$p" 2>/dev/null; then
+    echo "$p"
+    return 0
+  fi
+  return 1
+}
+
+case "${1:-}" in
+  start)
+    recipe="${2:-qwen3-0.6b}"
+    if p="$(alive_pid)"; then
+      say "server already running (pid $p)"
+      exit 0
+    fi
+    if ! command -v tesserax >/dev/null 2>&1; then
+      say "no tesserax binary on PATH — nothing started, shell unaffected"
+      exit 0
+    fi
+    mkdir -p "$state_dir"
+    rm -f "$port_file"
+    setsid nohup tesserax --recipe "$recipe" serve \
+      --host 127.0.0.1 --port 0 --port-file "$port_file" \
+      >> "$log_file" 2>&1 &
+    echo $! > "$pid_file"
+    say "starting tessera server, recipe $recipe (pid $!, log $log_file)"
+    ;;
+  stop)
+    if p="$(alive_pid)"; then
+      kill "$p" 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$p" 2>/dev/null || break
+        sleep 0.3
+      done
+      kill -9 "$p" 2>/dev/null || true
+      say "server stopped (pid $p)"
+    else
+      say "no plugin-started server running"
+    fi
+    rm -f "$pid_file" "$port_file"
+    ;;
+  status)
+    if p="$(alive_pid)"; then
+      echo "running pid $p"
+    else
+      echo "not running (plugin-managed instance)"
+    fi
+    ;;
+  *)
+    echo "usage: tessera-serve start [recipe] | stop | status" >&2
+    exit 2
+    ;;
+esac

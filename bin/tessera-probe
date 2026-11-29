@@ -1,0 +1,84 @@
+#!/bin/bash
+
+# somacomarchy.tessera probe: print ONE JSON status object for the plugin.
+#
+# Everything the QML surfaces know about Tessera comes from this script.
+# It reads only real surfaces of the pinned tessera CLI/HTTP contract:
+#   - `tesserax --version`                       (binary presence + build)
+#   - `tesserax --recipe <r> size`               (memory need vs machine, JSON)
+#   - GET /health, /version, /v1/models          (the serve HTTP API)
+# Server discovery: the plugin's own serve guard writes the bound port to
+# $STATE/omarchy/tessera/port (tesserax serve --port-file). A tessera server
+# started by hand is found on the default port 8080 instead.
+#
+# Usage: tessera-probe [recipe]
+# Exit code is always 0; failures are fields in the JSON, never silence.
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+port_file="$state_dir/port"
+pid_file="$state_dir/serve.pid"
+recipe="${1:-}"
+
+if ! command -v jq >/dev/null 2>&1; then
+  printf '{"error":"jq not found on PATH","binary":null,"server":{"up":false}}\n'
+  exit 0
+fi
+
+bin="$(command -v tesserax || true)"
+version=""
+if [[ -n $bin ]]; then
+  version="$(timeout 5 "$bin" --version 2>/dev/null | head -n 1 || true)"
+fi
+
+port=8080
+if [[ -f $port_file ]]; then
+  read -r port < "$port_file" || port=8080
+fi
+
+pid=""
+pid_alive=false
+if [[ -f $pid_file ]]; then
+  read -r pid < "$pid_file" || pid=""
+  if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+    pid_alive=true
+  fi
+fi
+
+up=false
+models="[]"
+server_version=""
+if curl -sf -m 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+  up=true
+  models="$(curl -sf -m 2 "http://127.0.0.1:$port/v1/models" 2>/dev/null \
+    | jq -c '[.data[]?.id]' 2>/dev/null || echo '[]')"
+  server_version="$(curl -sf -m 2 "http://127.0.0.1:$port/version" 2>/dev/null \
+    | jq -r '.version // ""' 2>/dev/null || echo '')"
+fi
+
+# `tesserax size` prints the model's memory need and this machine's supply
+# as JSON. It is only run when a recipe was passed; any failure -> null.
+size="null"
+if [[ -n $bin && -n $recipe ]]; then
+  raw="$(timeout 15 "$bin" --recipe "$recipe" size 2>/dev/null || true)"
+  if [[ -n $raw ]] && printf '%s' "$raw" | jq -e . >/dev/null 2>&1; then
+    size="$(printf '%s' "$raw" | jq -c .)"
+  fi
+fi
+
+jq -n \
+  --arg binary "$bin" \
+  --arg version "$version" \
+  --arg serverVersion "$server_version" \
+  --argjson port "${port:-8080}" \
+  --argjson up "$up" \
+  --argjson models "$models" \
+  --arg pid "$pid" \
+  --argjson pidAlive "$pid_alive" \
+  --argjson size "$size" \
+  '{binary: (if $binary == "" then null else $binary end),
+    version: (if $version == "" then null else $version end),
+    server: {up: $up, port: $port, models: $models,
+             version: (if $serverVersion == "" then null else $serverVersion end),
+             pid: (if $pid == "" then null else ($pid | tonumber? // null) end),
+             pidAlive: $pidAlive},
+    size: $size}'
