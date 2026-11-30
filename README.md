@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.2.0, 2026-11-29** (v0.1.0 was the initial build, same day).
-Honest state, in the open:
+**v0.2.1, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.2.0/0.2.1 are local builds until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -30,9 +30,14 @@ Honest state, in the open:
   2026-11-29):** the plugin installs via `omarchy plugin add`, and
   the bar widget renders in the real shell — dimmed, correctly
   reporting no `tesserax` on the box.
-- **UNVERIFIED:** `omarchy plugin validate`, the panel summon on the
-  real shell, an install through the panel, and a live `tesserax`
-  end-to-end run are still owed. Nothing below upgrades that.
+- **Panel summon FAILED on omen-02 as first built, root cause
+  found:** the shell's panel Loader gives the panel Item no visual
+  surface — a panel must own its own `FloatingWindow` (the
+  first-party dev-gallery pattern). Fixed in 0.2.1 from the shell
+  source; on-box confirmation of the fix is still owed.
+- **UNVERIFIED:** `omarchy plugin validate`, an install through the
+  panel, and a live `tesserax` end-to-end run are still owed.
+  Nothing below upgrades that.
 - **No Tessera code is copied.** The plugin invokes the external
   `tesserax` binary and its documented local API. Tessera is MIT,
   © 2026 Matt Mastracci — full attribution in [`NOTICE`](NOTICE).
@@ -205,8 +210,15 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 
 1. `omarchy plugin validate` / shell acceptance of the manifest.
 2. QML loading under the real shell: `qs.Ui` BarWidget root, the
-   `setting()` helper, `qs.Commons` Color/Style tokens, and the panel
-   `open(payloadJson)` / `close()` summon contract as documented.
+   `setting()` helper, and `qs.Commons` Color/Style tokens. The panel
+   summon itself was exercised on omen-02 (2026-11-29) and FAILED as
+   first built: the host Loader parents a panel Item to no visual
+   surface, so a panel must own its own `FloatingWindow` (the
+   first-party dev-gallery pattern, read from the shell source after
+   the failure). Fixed in 0.2.1 — the panel now owns a FloatingWindow
+   that `open()`/`close()` drive, with user-initiated closes reported
+   back through the injected `shell` facade. On-box confirmation of
+   the fix is still owed.
 3. Script path derivation via `Qt.resolvedUrl(".")` under the
    third-party plugin loader (standard Quickshell; unexercised here).
 4. A real `tesserax` end-to-end: recipe start, first token in the Ask
@@ -225,7 +237,8 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 
 Version 0.1.0 of this plugin is published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.2.0 (install/update) is a local build until its push is approved.
+0.2.0 (install/update) and 0.2.1 (panel FloatingWindow fix) are
+local builds until their push is approved.
 
 ## License
 

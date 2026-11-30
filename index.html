@@ -141,12 +141,14 @@ The engine stays a native process beside the shell.</p>
 <text x="1376" y="996" font-size="13" fill="#C9A227" text-anchor="end" font-weight="700" letter-spacing="0.08em" >BRIDGE, NOT CONTAINER.</text>
 </svg>
 </div>
-<div class="status">STATUS — v0.2.0 (2026-11-29). Bridge logic proven on the build VM against a
-test double of Tessera's documented HTTP API; v0.2.0 adds panel Install / Update for the
-tesserax binary, exercised against a stub installer. On real hardware (omen-02) the plugin
-installs and the bar widget renders in the shell, correctly dimmed with no tesserax present.
-Still owed, and stated as owed — not implied done: plugin validate, the panel summon, an
-install through the panel, and a live tesserax run.</div>
+<div class="status">STATUS — v0.2.1 (2026-11-29, local build until pushed). Bridge logic proven on the
+build VM against a test double of Tessera's documented HTTP API; v0.2.0 adds panel Install /
+Update for the tesserax binary, exercised against a stub installer. On real hardware
+(omen-02) the plugin installs and the bar widget renders in the shell, correctly dimmed
+with no tesserax present. The panel summon failed as first built — a panel must own its
+own FloatingWindow — and 0.2.1 fixes that from the shell source. Still owed, and stated
+as owed — not implied done: plugin validate, confirmation of the panel fix, an install
+through the panel, and a live tesserax run.</div>
 <p class="links">
 Upstream: <a href="https://github.com/kindlingai/tessera">github.com/kindlingai/tessera</a> — Tessera, by Kindling AI<br>
 Interactive plate: <a href="infographic/tessera-bridge.html">infographic/tessera-bridge.html</a> ·

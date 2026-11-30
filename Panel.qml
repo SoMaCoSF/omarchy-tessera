@@ -1,14 +1,22 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Quickshell
 import Quickshell.Io
 import qs.Commons
 
 // somacomarchy.tessera panel: the working surface of the bridge.
 //
 // Summoned via `omarchy-shell shell summon somacomarchy.tessera` (or a
-// click on the bar widget, which toggles it). Per the shell contract,
-// panel entry points are Items exposing open(payloadJson) and close().
+// click on the bar widget, which toggles it). The shell contract, read
+// from the shell source (shell.qml's panel Loader + the first-party
+// dev-gallery panel): a panel entry point is an Item exposing
+// open(payloadJson) and close(), and the Item must own its own
+// FloatingWindow — the host Loader parents the Item to no visual
+// surface, so a panel that only toggles its own `visible` renders
+// nowhere. open() shows the window, close() hides it, and a
+// user-initiated window close is reported back through the injected
+// `shell` facade so the host's open-state stays consistent.
 // The payload may carry {"recipe": "<name>"} to preselect the recipe.
 //
 // Everything shown is probe output (bin/tessera-probe). Actions run the
@@ -21,7 +29,12 @@ Item {
 
   property var settings: ({})
 
-  property bool opened: false
+  // Host-injected by the panel Loader (shell.pluginShellFor facade):
+  // summon/hide/toggle scoped to this plugin. Null until injected.
+  property var shell: null
+  property bool closingFromHost: false
+
+  readonly property bool opened: window.visible
   property string recipe: settings && settings.recipe
     ? String(settings.recipe) : "qwen3-0.6b"
   property string reply: ""
@@ -35,10 +48,6 @@ Item {
   readonly property string askPath: pluginDir + "bin/tessera-ask"
   readonly property string installPath: pluginDir + "bin/tessera-install"
 
-  implicitWidth: 560
-  implicitHeight: 620
-  visible: opened
-
   function open(payloadJson) {
     if (payloadJson) {
       try {
@@ -48,12 +57,23 @@ Item {
         // A bad payload never blocks the panel.
       }
     }
-    opened = true
+    window.visible = true
     probe.refresh()
   }
 
+  // Host-initiated close (`shell hide`): flip visibility without
+  // notifying the host back — it already knows.
   function close() {
-    opened = false
+    closingFromHost = true
+    window.visible = false
+    closingFromHost = false
+  }
+
+  // User-initiated close (window chrome / Esc): tell the shell so its
+  // open-state map stays consistent and the next toggle summons again.
+  function requestClose() {
+    if (shell && typeof shell.hide === "function") shell.hide("somacomarchy.tessera")
+    else window.visible = false
   }
 
   Probe {
@@ -126,12 +146,24 @@ Item {
     askProcess.running = true
   }
 
-  Rectangle {
-    anchors.fill: parent
+  FloatingWindow {
+    id: window
+    title: "Tessera"
     color: Color.popups.background
-    radius: Style.cornerRadius
+    implicitWidth: 560
+    implicitHeight: 620
+    visible: false
 
-    ColumnLayout {
+    onVisibleChanged: {
+      if (!visible && !root.closingFromHost) root.requestClose()
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      color: Color.popups.background
+      radius: Style.cornerRadius
+
+      ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.space(16)
       spacing: Style.space(10)
@@ -349,12 +381,13 @@ Item {
         }
       }
 
-      Text {
-        Layout.fillWidth: true
-        text: "Bridge only: this panel drives the external tesserax binary and its local HTTP API. Loopback only; the server is never exposed on the network."
-        color: Qt.darker(Color.foreground, 1.6)
-        font.pixelSize: Style.font.caption
-        wrapMode: Text.Wrap
+        Text {
+          Layout.fillWidth: true
+          text: "Bridge only: this panel drives the external tesserax binary and its local HTTP API. Loopback only; the server is never exposed on the network."
+          color: Qt.darker(Color.foreground, 1.6)
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.Wrap
+        }
       }
     }
   }
