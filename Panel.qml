@@ -89,6 +89,12 @@ Item {
     }
     window.visible = true
     probe.refresh()
+    // Focus discipline (fork study): a declared target takes focus
+    // on open, deferred a tick so the window is ready — the prompt
+    // when serving, so summon-then-type just works.
+    Qt.callLater(function () {
+      if (probe.state === "serving") promptField.forceActiveFocus()
+    })
   }
 
   // Host-initiated close (`shell hide`): flip visibility without
@@ -316,8 +322,13 @@ Item {
     id: window
     title: "Tessera"
     color: Color.popups.background
-    implicitWidth: root.expanded ? 900 : 560
-    implicitHeight: root.expanded ? 900 : 620
+    // Fitted sizing (fork study, first-party panels): the request is
+    // clamped to the screen instead of trusting our fixed guesses —
+    // Expand on a small screen used to be able to exceed it.
+    implicitWidth: Math.min(root.expanded ? 900 : 560,
+      Screen.width > 0 ? Screen.width - 40 : 560)
+    implicitHeight: Math.min(root.expanded ? 900 : 620,
+      Screen.height > 0 ? Screen.height - 60 : 620)
     visible: false
 
     onVisibleChanged: {
@@ -328,10 +339,29 @@ Item {
       anchors.fill: parent
       color: Color.popups.background
       radius: Style.cornerRadius
+      focus: true
+      // Esc closes through the same path as the window chrome, so
+      // the shell's open-state stays consistent (fork study: panels
+      // own a key path; ours had none).
+      Keys.onEscapePressed: root.requestClose()
+
+      // The whole panel scrolls (fork study, agents/clock panels):
+      // eight groups in a fixed window clipped with no way to reach
+      // the bottom. Flickable + the column's implicit height,
+      // interactive only when content actually overflows.
+      Flickable {
+        id: flick
+        anchors.fill: parent
+        anchors.margins: Style.space(16)
+        contentWidth: width
+        contentHeight: panelCol.implicitHeight
+        clip: true
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
       ColumnLayout {
-      anchors.fill: parent
-      anchors.margins: Style.space(16)
+      id: panelCol
+      width: flick.width
       spacing: Style.space(10)
 
       RowLayout {
@@ -345,7 +375,19 @@ Item {
           width: 22
           height: 22
           property bool live: probe.state === "serving"
+          // Busy spin (fork study's rotating-glyph idiom): while a
+          // start is compiling or an ask is in flight, the mark
+          // turns; it rests the moment the work does.
+          property bool spinning: probe.starting || askProcess.running
           onLiveChanged: requestPaint()
+
+          RotationAnimator on rotation {
+            from: 0
+            to: 360
+            duration: 1400
+            loops: Animation.Infinite
+            running: hexMark.spinning
+          }
           onPaint: {
             var ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
@@ -935,7 +977,6 @@ Item {
 
       GroupBox {
         Layout.fillWidth: true
-        Layout.fillHeight: true
         title: "Conversation"
         visible: probe.state === "serving"
 
@@ -951,7 +992,10 @@ Item {
           ListView {
             id: convoView
             Layout.fillWidth: true
-            Layout.fillHeight: true
+            // Fixed lane inside the scrolling panel: the panel
+            // scrolls as a whole now, so the thread takes a sized
+            // slice (bigger when the window is expanded).
+            Layout.preferredHeight: root.expanded ? 340 : 200
             clip: true
             spacing: Style.space(10)
             model: probe.convoEntries
@@ -1040,6 +1084,7 @@ Item {
           font.pixelSize: Style.font.caption
           wrapMode: Text.Wrap
         }
+      }
       }
     }
   }

@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.7.0, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.7.0 is a local build until pushed). Honest state, in the open:
+**v0.8.0, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.8.0 is a local build until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -87,6 +87,14 @@
   the serve log (Everything Search at harness scale), and the
   **hex mark** in the header, gold only when serving. File
   explorer and spiral menu deliberately stay with Imbue proper.
+- **v0.8.0 (VM-verified, device check pending):** fork-study
+  adoptions — the whole panel **scrolls** (eight groups clipped
+  with no scroll container before this; the founder's screenshot
+  showed it), **focus discipline** (prompt focused on open, Esc
+  closes), **fitted sizing** clamped to the screen, and the hex
+  mark **spins** while a start compiles or an ask is in flight.
+  The 140ms fade is deferred on purpose: it touches the
+  device-proven close contract.
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -239,6 +247,35 @@ wrapper around that act:
 - Updating does not disturb a running server: the loaded process
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
+
+## Fork-study adoptions (v0.8.0)
+
+A study of the Somacomarchy fork's first-party panels
+(`studies/fork-panels.md` in the build tree) ranked what our panel
+lacked; v0.8.0 adopts four of the top five:
+
+- **The whole panel scrolls.** Eight groups in a fixed window
+  clipped with no way to reach the bottom — a present defect the
+  founder's own screenshot showed. A Flickable now wraps the
+  column (contentHeight from its implicit height, interactive only
+  on overflow, ScrollBar as-needed), the agents/clock pattern.
+- **Focus discipline.** open() force-focuses the prompt (when
+  serving) via Qt.callLater, and Esc closes through the same path
+  as the window chrome. The panel previously opened unfocused with
+  no key path of its own.
+- **Fitted sizing.** Window requests clamp to the screen
+  (Screen − margins) instead of trusting fixed 560×620 / 900×900.
+- **Busy hex.** The header mark rotates while a start is compiling
+  or an ask is in flight (the fork's rotating-glyph idiom), resting
+  when the work does.
+
+Deferred, deliberately: the 140ms summon/hide fade. Its correct
+form keeps input ownership on the logical open state, not
+visibility — it touches the close contract this panel proved on
+device, and an unattended build does not gamble a proven contract
+for polish. Also open: whether third-party panels may import the
+shell's `qs.Ui` kit directly (unverified); patterns are
+re-implemented in our own QML until that is answered.
 
 ## Imbue elements, incorporated where apropos
 
@@ -524,9 +561,11 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 
 Versions 0.1.0–0.6.0 of this plugin are published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.6.1 (update-check fallback sources) and 0.7.0 (Imbue elements:
-Conversation thread, Expand, Memory search, hex mark) are local
-builds until their push is approved. v0.5.0's update
+0.6.1 (update-check fallback sources), 0.7.0 (Imbue elements:
+Conversation thread, Expand, Memory search, hex mark) and 0.8.0
+(fork-study adoptions: panel scrolling, focus discipline, fitted
+sizing, busy hex) — 0.6.1 and 0.7.0 are published; 0.8.0 is a local
+build until its push is approved. v0.5.0's update
 check was verified against the live endpoints from the build VM:
 plugin latest read 0.4.0 (the then-current push) and the newest
 Tessera release read 0.4.11, matching the founder's box. The plugin
