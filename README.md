@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.6.0, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.6.0 is a local build until pushed). Honest state, in the open:
+**v0.6.1, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.6.1 is a local build until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -58,7 +58,12 @@
   shell's own plugin update; the Server group shows the serve log
   tail and start phase while a start is in flight; the Ask box can
   attach the panel's machine readings to the prompt.
-- **v0.6.0 (VM-verified, device check pending):** the **Ask fix**
+- **v0.6.0 (proven on device 2026-11-29 — panel screenshot from
+  omen-02: serve-log tail, backend control, Machine group,
+  Infomarchy installed branch, MCP group with the real binary
+  path, and Memory group all render live; one defect found: the
+  update check failed on the box while passing from the build VM):**
+  the **Ask fix**
   (the first version could return nothing silently — Tessera parks
   reasoning in `message.reasoning_content` and can return null
   content; errors now print their real reason), the **tessomaco**
@@ -68,6 +73,12 @@
   append-only local log of the harness's acts under provisional
   IMBUUIDs), and the architecture plate displayed in the panel's
   About group.
+- **v0.6.1 (VM-verified, device check pending):** the update check
+  grows fallback sources — plugin latest falls back to a git
+  SHA comparison against the installed checkout's own remote, and
+  the Tessera latest falls back to the releases atom feed when the
+  API refuses (the 0.6.0 device failure above). Both fallback paths
+  exercised from the build VM with the primary sources forced dead.
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -477,10 +488,11 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 5. Update through the panel against a real newer release (the stub
    proved the flow; a real version bump has not happened yet).
 
-Versions 0.1.0–0.5.0 of this plugin are published at
+Versions 0.1.0–0.6.0 of this plugin are published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.6.0 (Ask fix, tessomaco harness, MCP group, Memory, in-panel
-plate) is a local build until its push is approved. v0.5.0's update
+0.6.1 (update-check fallback sources, after the check failed on
+the founder's box while passing from the build VM) is a local
+build until its push is approved. v0.5.0's update
 check was verified against the live endpoints from the build VM:
 plugin latest read 0.4.0 (the then-current push) and the newest
 Tessera release read 0.4.11, matching the founder's box. The plugin

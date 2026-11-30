@@ -1,25 +1,33 @@
 #!/bin/bash
 
 # somacomarchy.tessera update check: is there a newer plugin, and a
-# newer tesserax, than what is running? Read-only — two small HTTPS
-# GETs, no git writes, no installs. Prints one JSON object; every
-# failure degrades to nulls with checked:false, never a crash.
+# newer tesserax, than what is running? Read-only. Prints one JSON
+# object; every failure degrades to nulls with checked:false, never
+# a crash.
 #
 #   plugin.current   this plugin's manifest version (local file)
 #   plugin.latest    manifest version on the showcase repo's master
 #   tessera.current  version token from `tesserax --version`
 #   tessera.latest   tag of the newest kindlingai/tessera release
 #
-# updateAvailable is a plain string inequality of the two versions;
-# when either side is unknown it stays false and the panel says the
-# check itself failed, which is a different sentence from "current".
+# Each side has a fallback source, because the first version's
+# single-source check failed on the founder's box while working
+# from the build VM (GitHub's API rate-limits unauthenticated
+# callers, and raw fetches fail their own ways):
+#   plugin:  raw manifest fetch -> git ls-remote SHA comparison
+#            against the installed checkout's own remote
+#   tessera: api.github.com latest-release -> releases.atom feed
+#
+# The three source URLs can be overridden by environment for
+# testing: TESSERA_PLUGIN_RAW_URL, TESSERA_API_URL, TESSERA_ATOM_URL.
 #
 # Usage: tessera-update-check
 
 plugin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 plugin_manifest="$plugin_dir/manifest.json"
-plugin_repo_raw="https://raw.githubusercontent.com/SoMaCoSF/omarchy-tessera/master/manifest.json"
-tessera_releases="https://api.github.com/repos/kindlingai/tessera/releases/latest"
+plugin_repo_raw="${TESSERA_PLUGIN_RAW_URL:-https://raw.githubusercontent.com/SoMaCoSF/omarchy-tessera/master/manifest.json}"
+tessera_releases="${TESSERA_API_URL:-https://api.github.com/repos/kindlingai/tessera/releases/latest}"
+tessera_atom="${TESSERA_ATOM_URL:-https://github.com/kindlingai/tessera/releases.atom}"
 
 plugin_current=""
 if [[ -f $plugin_manifest ]]; then
@@ -27,9 +35,27 @@ if [[ -f $plugin_manifest ]]; then
 fi
 
 plugin_latest=""
+plugin_update="false"
+plugin_checked="false"
 if command -v curl >/dev/null 2>&1; then
   plugin_latest="$(curl -fsSL --max-time 10 "$plugin_repo_raw" 2>/dev/null \
     | jq -r '.version // ""' 2>/dev/null || echo '')"
+fi
+if [[ -n $plugin_latest ]]; then
+  plugin_checked="true"
+  if [[ -n $plugin_current && $plugin_latest != "$plugin_current" ]]; then
+    plugin_update="true"
+  fi
+elif [[ -d $plugin_dir/.git ]] && command -v git >/dev/null 2>&1; then
+  local_head="$(git -C "$plugin_dir" rev-parse HEAD 2>/dev/null || echo '')"
+  remote_head="$(git -C "$plugin_dir" ls-remote origin master 2>/dev/null \
+    | awk '{print $1}' || echo '')"
+  if [[ -n $local_head && -n $remote_head ]]; then
+    plugin_checked="true"
+    if [[ $local_head != "$remote_head" ]]; then
+      plugin_update="true"
+    fi
+  fi
 fi
 
 tessera_current=""
@@ -43,20 +69,26 @@ tessera_latest=""
 if command -v curl >/dev/null 2>&1; then
   tessera_latest="$(curl -fsSL --max-time 10 "$tessera_releases" 2>/dev/null \
     | jq -r '.tag_name // ""' 2>/dev/null | sed 's/^v//' || echo '')"
+  if [[ -z $tessera_latest ]]; then
+    tessera_latest="$(curl -fsSL --max-time 10 "$tessera_atom" 2>/dev/null \
+      | grep -oE 'releases/tag/v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 \
+      | sed 's|.*/v||' || echo '')"
+  fi
 fi
 
 jq -n \
   --arg pluginCurrent "$plugin_current" \
   --arg pluginLatest "$plugin_latest" \
+  --argjson pluginChecked "$plugin_checked" \
+  --argjson pluginUpdate "$plugin_update" \
   --arg tesseraCurrent "$tessera_current" \
   --arg tesseraLatest "$tessera_latest" \
   '{
     plugin: {
       current: (if $pluginCurrent == "" then null else $pluginCurrent end),
       latest: (if $pluginLatest == "" then null else $pluginLatest end),
-      checked: ($pluginLatest != ""),
-      updateAvailable: ($pluginLatest != "" and $pluginCurrent != ""
-                        and $pluginLatest != $pluginCurrent)
+      checked: $pluginChecked,
+      updateAvailable: $pluginUpdate
     },
     tessera: {
       current: (if $tesseraCurrent == "" then null else $tesseraCurrent end),
