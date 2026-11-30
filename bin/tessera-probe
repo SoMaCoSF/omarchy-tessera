@@ -65,6 +65,54 @@ if [[ -n $bin && -n $recipe ]]; then
   fi
 fi
 
+# Host facts the surfaces show beside the size verdict: CPU, free disk on
+# the home filesystem (where model weights land), and the GPU as
+# nvidia-smi reports it. No nvidia-smi (or no NVIDIA GPU) -> gpu: null,
+# an honest absence, never an invented reading. Read-only throughout.
+cpu_model=""
+if [[ -r /proc/cpuinfo ]]; then
+  cpu_model="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null \
+    | cut -d: -f2- | sed 's/^ *//;s/ *$//' || true)"
+fi
+cpu_cores="$(nproc 2>/dev/null || echo 0)"
+disk_free="$(df -B1 "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+[[ $disk_free =~ ^[0-9]+$ ]] || disk_free=0
+
+gpu="null"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  gpu_csv="$(timeout 5 nvidia-smi \
+    --query-gpu=name,memory.total,memory.used,driver_version,temperature.gpu,utilization.gpu \
+    --format=csv,noheader,nounits 2>/dev/null | head -n 1 || true)"
+  if [[ -n $gpu_csv ]]; then
+    IFS=',' read -r g_name g_total g_used g_driver g_temp g_util <<< "$gpu_csv"
+    trim() { printf '%s' "$1" | sed 's/^ *//;s/ *$//'; }
+    g_name="$(trim "$g_name")"; g_driver="$(trim "$g_driver")"
+    g_total="$(trim "$g_total")"; g_used="$(trim "$g_used")"
+    g_temp="$(trim "$g_temp")"; g_util="$(trim "$g_util")"
+    if [[ $g_total =~ ^[0-9]+$ && $g_used =~ ^[0-9]+$ ]]; then
+      gpu="$(jq -n \
+        --arg name "$g_name" \
+        --arg driver "$g_driver" \
+        --argjson totalBytes "$(( g_total * 1048576 ))" \
+        --argjson usedBytes "$(( g_used * 1048576 ))" \
+        --argjson tempC "$([[ $g_temp =~ ^[0-9]+$ ]] && echo "$g_temp" || echo null)" \
+        --argjson utilPct "$([[ $g_util =~ ^[0-9]+$ ]] && echo "$g_util" || echo null)" \
+        '{name: $name, driver: $driver, totalBytes: $totalBytes,
+          usedBytes: $usedBytes, tempC: $tempC, utilPct: $utilPct}')"
+    fi
+  fi
+fi
+
+host="$(jq -n \
+  --arg cpuModel "$cpu_model" \
+  --argjson cpuCores "${cpu_cores:-0}" \
+  --argjson diskFreeBytes "${disk_free:-0}" \
+  --argjson gpu "$gpu" \
+  '{cpu: {model: (if $cpuModel == "" then null else $cpuModel end),
+          cores: $cpuCores},
+    diskFreeBytes: $diskFreeBytes,
+    gpu: $gpu}')"
+
 jq -n \
   --arg binary "$bin" \
   --arg version "$version" \
@@ -75,10 +123,12 @@ jq -n \
   --arg pid "$pid" \
   --argjson pidAlive "$pid_alive" \
   --argjson size "$size" \
+  --argjson host "$host" \
   '{binary: (if $binary == "" then null else $binary end),
     version: (if $version == "" then null else $version end),
     server: {up: $up, port: $port, models: $models,
              version: (if $serverVersion == "" then null else $serverVersion end),
              pid: (if $pid == "" then null else ($pid | tonumber? // null) end),
              pidAlive: $pidAlive},
-    size: $size}'
+    size: $size,
+    host: $host}'

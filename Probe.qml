@@ -88,4 +88,56 @@ Item {
   readonly property string modelLabel: models.length > 0 ? String(models[0]) : ""
   readonly property int port: server && server.port ? Number(server.port) : 8080
   readonly property string version: status && status.version ? String(status.version) : ""
+
+  // Machine views: the `tesserax size` verdict (need vs supply, with
+  // tesserax's own fits/headroom) and the probe's host block (CPU, free
+  // disk, nvidia-smi GPU). Null/absent readings stay absent here too.
+  readonly property var sizeInfo: status && status.size ? status.size : null
+  readonly property var hostInfo: status && status.host ? status.host : null
+  readonly property var gpuInfo: hostInfo && hostInfo.gpu ? hostInfo.gpu : null
+
+  function gb(bytes) {
+    if (bytes === null || bytes === undefined || isNaN(Number(bytes))) return ""
+    return (Number(bytes) / 1073741824).toFixed(1)
+  }
+
+  readonly property string deviceLabel: {
+    if (!sizeInfo || !sizeInfo.device) return ""
+    var d = sizeInfo.device
+    var name = d.name ? String(d.name) : "device"
+    var backend = d.backend ? " (" + String(d.backend) + ")" : ""
+    return name + backend
+  }
+  readonly property string sizeLine: {
+    if (!sizeInfo || sizeInfo.need === undefined || sizeInfo.need === null) return ""
+    var need = gb(sizeInfo.need)
+    var fits = sizeInfo.fits === true
+    var head = sizeInfo.headroom !== undefined && sizeInfo.headroom !== null
+      ? gb(sizeInfo.headroom) : ""
+    return "model needs " + need + " GB — "
+      + (fits ? "fits" + (head !== "" ? ", " + head + " GB headroom" : "")
+              : "does not fit this machine")
+  }
+  readonly property string hostLine: {
+    if (!hostInfo) return ""
+    var parts = []
+    if (hostInfo.cpu && hostInfo.cpu.model)
+      parts.push(String(hostInfo.cpu.model) + " · " + Number(hostInfo.cpu.cores || 0) + " cores")
+    if (sizeInfo && sizeInfo.host)
+      parts.push("RAM " + gb(sizeInfo.host.available) + " free of " + gb(sizeInfo.host.total) + " GB")
+    if (hostInfo.diskFreeBytes !== undefined)
+      parts.push("disk " + gb(hostInfo.diskFreeBytes) + " GB free")
+    return parts.join("  ·  ")
+  }
+  readonly property string gpuLine: {
+    if (!gpuInfo) return ""
+    var parts = [String(gpuInfo.name || "NVIDIA GPU")]
+    parts.push("VRAM " + gb(gpuInfo.usedBytes) + " used of " + gb(gpuInfo.totalBytes) + " GB")
+    if (gpuInfo.driver) parts.push("driver " + String(gpuInfo.driver))
+    if (gpuInfo.utilPct !== null && gpuInfo.utilPct !== undefined)
+      parts.push(Number(gpuInfo.utilPct) + "% util")
+    if (gpuInfo.tempC !== null && gpuInfo.tempC !== undefined)
+      parts.push(Number(gpuInfo.tempC) + "°C")
+    return parts.join("  ·  ")
+  }
 }

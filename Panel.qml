@@ -339,6 +339,51 @@ Item {
 
       GroupBox {
         Layout.fillWidth: true
+        title: "Machine"
+        visible: probe.hostLine !== "" || probe.gpuLine !== "" || probe.sizeLine !== ""
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(4)
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.gpuLine !== ""
+            text: probe.gpuLine
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+          Text {
+            Layout.fillWidth: true
+            visible: probe.gpuLine === ""
+            text: "GPU: no nvidia-smi reading (no NVIDIA GPU, or the tool is absent)"
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+          Text {
+            Layout.fillWidth: true
+            visible: probe.hostLine !== ""
+            text: probe.hostLine
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+          Text {
+            Layout.fillWidth: true
+            visible: probe.sizeLine !== ""
+            text: (probe.deviceLabel !== "" ? probe.deviceLabel + " — " : "") + probe.sizeLine
+            color: probe.sizeInfo && probe.sizeInfo.fits === false
+              ? Color.urgent : Color.accent
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+        }
+      }
+
+      GroupBox {
+        Layout.fillWidth: true
         Layout.fillHeight: true
         title: "Ask the model"
         visible: probe.state === "serving"

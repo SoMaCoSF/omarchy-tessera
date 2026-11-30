@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.2.1, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.2.0/0.2.1 are local builds until pushed). Honest state, in the open:
+**v0.3.0, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.3.0 is a local build until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -27,17 +27,22 @@
   already-current, version-bump update, concurrency guard, and the
   HTTP-failure path.
 - **Proven on real hardware (omen-02, founder-operated,
-  2026-11-29):** the plugin installs via `omarchy plugin add`, and
-  the bar widget renders in the real shell — dimmed, correctly
-  reporting no `tesserax` on the box.
-- **Panel summon FAILED on omen-02 as first built, root cause
-  found:** the shell's panel Loader gives the panel Item no visual
-  surface — a panel must own its own `FloatingWindow` (the
-  first-party dev-gallery pattern). Fixed in 0.2.1 from the shell
-  source; on-box confirmation of the fix is still owed.
-- **UNVERIFIED:** `omarchy plugin validate`, an install through the
-  panel, and a live `tesserax` end-to-end run are still owed.
-  Nothing below upgrades that.
+  2026-11-29):** the plugin installs via `omarchy plugin add`; the
+  bar widget renders in the real shell — dimmed, correctly
+  reporting no `tesserax` on the box; the panel summons and renders
+  (after the 0.2.1 FloatingWindow fix — as first built it silently
+  rendered nowhere, because the shell's panel Loader gives a panel
+  Item no visual surface and a panel must own its own window); and
+  **Install tesserax** through the panel downloaded the real
+  release and flipped the panel to the installed state. v0.3.0 adds
+  the **Machine** group (nvidia-smi GPU, CPU/RAM/disk, tesserax's
+  own fit verdict), proven against a stub `nvidia-smi` on the VM.
+- **IN PROGRESS on omen-02:** the first live Start of the default
+  recipe (qwen3-0.6b — Tessera's own default). The Ask round-trip
+  verdict lands here when the founder reports it.
+- **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
+  through the panel against a real newer release, and the Machine
+  group against the box's real GPU. Nothing below upgrades that.
 - **No Tessera code is copied.** The plugin invokes the external
   `tesserax` binary and its documented local API. Tessera is MIT,
   © 2026 Matt Mastracci — full attribution in [`NOTICE`](NOTICE).
@@ -81,10 +86,14 @@ Three kinds in one manifest (`somacomarchy.tessera`):
 - **panel** (`Panel.qml`) — the working surface: server state, bound
   port, loaded models from `GET /v1/models`, the `tesserax size`
   memory report for the configured recipe, recipe picker + Start/Stop,
-  and an **Ask** box that sends one prompt to the loaded model over
+  a **Machine** group (system check, below), and an **Ask** box that
+  sends one prompt to the loaded model over
   `POST /v1/chat/completions` and shows the reply. When `tesserax` is
   missing, the panel offers **Install**; when it is present, **Update**
-  — both run `bin/tessera-install` (see below).
+  — both run `bin/tessera-install` (see below). The panel owns its
+  own `FloatingWindow`: the shell's panel Loader gives a panel Item
+  no visual surface, so a panel without a window renders nowhere
+  (learned on hardware, 2026-11-29; see the seams).
 
 ## How the bridge works
 
@@ -152,7 +161,9 @@ Set on the bar widget entry in `~/.config/omarchy/shell.json`
 
 - `recipe` (string, default `qwen3-0.6b`) — the recipe the panel
   starts and the probe sizes. Any name from `tesserax models`, a local
-  path, or a `git+<url>#<commit>` source.
+  path, or a `git+<url>#<commit>` source. `qwen3-0.6b` is Tessera's
+  own default recipe (first in its built-in list, `source.rs` at the
+  pin), not a choice this plugin invented.
 - `refreshIntervalSec` (integer, default 15, min 5) — probe cadence.
 
 The panel also accepts a summon payload: `{"recipe": "<name>"}`.
@@ -177,6 +188,26 @@ wrapper around that act:
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
 
+## Machine check
+
+The panel's **Machine** group answers "will this model fit here,
+and what is this box" from readings, not guesses:
+
+- **GPU** — `nvidia-smi` (name, VRAM used/total, driver, utilization,
+  temperature), read by the probe on every poll. No NVIDIA GPU or no
+  `nvidia-smi` → the panel says exactly that; nothing is inferred
+  from other data.
+- **CPU / RAM / disk** — CPU model and core count (`/proc/cpuinfo`,
+  `nproc`), RAM free/total from `tesserax size`'s own host report,
+  and free space on the home filesystem (`df`), where model weights
+  land.
+- **Fit verdict** — `tesserax --recipe <r> size` computes the model's
+  need (weights + KV + scratch) against this machine's supply and
+  returns `fits` and `headroom`; the panel shows tesserax's verdict
+  verbatim ("model needs N GB — fits, H GB headroom", in urgent
+  color when it does not fit). The check informs; it never blocks a
+  Start — the operator decides.
+
 ## Honest seams — what is proven and what is not
 
 Proven on the build VM (no Omarchy shell exists here):
@@ -200,45 +231,54 @@ Proven on the build VM (no Omarchy shell exists here):
   path (stub exit 22, caught via pipefail) each produced the designed
   one-line verdict. The real installer download has never run through
   the panel here.
+- The probe's host block was exercised both ways: on this VM (no
+  `nvidia-smi`) it reports `gpu: null` beside real CPU/disk readings;
+  against a stub `nvidia-smi` it parses name/driver/VRAM (MiB →
+  bytes), temperature, and utilization exactly.
 - The four QML files pass a delimiter-balance scan (strings, comments
   and regex literals handled). No `qmllint` exists on this VM, so QML
   is graded syntactically plausible, not lint-verified.
 - The Tessera CLI/HTTP surface above was read from source at the pin,
   not from the README.
 
+Proven on device (omen-02, founder-operated, 2026-11-29):
+
+- The plugin installs via `omarchy plugin add` and the bar widget
+  renders in the real shell, dimmed with no `tesserax` present —
+  `qs.Ui` root, `setting()`, and `qs.Commons` tokens all load.
+- Script paths derived via `Qt.resolvedUrl(".")` resolve under the
+  third-party loader: every state the panel showed was probe output.
+- The panel summon FAILED as first built (0.1.0/0.2.0): the host
+  Loader parents a panel Item to no visual surface, so the panel
+  must own its own `FloatingWindow` (the first-party dev-gallery
+  pattern, read from the shell source after the failure). Fixed in
+  0.2.1; the panel now pops on click and on
+  `omarchy-shell shell toggle somacomarchy.tessera`.
+- Install through the panel: the founder pressed **Install
+  tesserax**, the official installer downloaded the real release,
+  and the panel flipped to the installed state offering Start. (The
+  `omarchy plugin update` diff flow did not complete on the box;
+  remove + reinstall carried 0.2.1 in. Recorded as observed.)
+
 UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 
-1. `omarchy plugin validate` / shell acceptance of the manifest.
-2. QML loading under the real shell: `qs.Ui` BarWidget root, the
-   `setting()` helper, and `qs.Commons` Color/Style tokens. The panel
-   summon itself was exercised on omen-02 (2026-11-29) and FAILED as
-   first built: the host Loader parents a panel Item to no visual
-   surface, so a panel must own its own `FloatingWindow` (the
-   first-party dev-gallery pattern, read from the shell source after
-   the failure). Fixed in 0.2.1 — the panel now owns a FloatingWindow
-   that `open()`/`close()` drive, with user-initiated closes reported
-   back through the injected `shell` facade. On-box confirmation of
-   the fix is still owed.
-3. Script path derivation via `Qt.resolvedUrl(".")` under the
-   third-party plugin loader (standard Quickshell; unexercised here).
-4. A real `tesserax` end-to-end: recipe start, first token in the Ask
-   box, `size` report shape against a live binary. (No `tesserax`
-   binary exists on the build VM; the REA harvest crew owns exercising
-   Tessera itself.)
-5. Own-service lookup: the host contract lets a plugin control its
+1. `omarchy plugin validate` (the verb itself; install acceptance
+   above is the stronger evidence, but the verb has never run).
+2. A full live run: Start the default recipe, first token in the Ask
+   box, the `size` report and the Machine group against the live
+   binary and the box's real GPU. The founder's first Start ran
+   2026-11-29; its verdict lands here when reported.
+3. Own-service lookup: the host contract lets a plugin control its
    own service, but the exact third-party QML accessor is unproven —
    the widget and panel therefore run their own probe instead of
    depending on it. If the accessor proves out, the duplicate probes
    collapse into the service.
-6. A real install/update through the panel: the official installer
-   downloading a real `tesserax` release on the box, and the panel's
-   progress/verdict flow around a download that takes minutes rather
-   than the stub's milliseconds.
+4. Update through the panel against a real newer release (the stub
+   proved the flow; a real version bump has not happened yet).
 
-Version 0.1.0 of this plugin is published at
+Versions 0.1.0–0.2.1 of this plugin are published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.2.0 (install/update) and 0.2.1 (panel FloatingWindow fix) are
-local builds until their push is approved.
+0.3.0 (machine check) is a local build until its push is approved.
 
 ## License
 
