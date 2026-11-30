@@ -1,0 +1,89 @@
+#!/bin/bash
+
+# somacomarchy.tessera install/update: run Tessera's official installer.
+#
+# Tessera ships no self-update subcommand (checked at the pinned commit);
+# its documented no-Node install route IS the update route — re-running
+#   curl -LsSf https://tessera.kindlingai.dev/install | sh
+# installs the current release over whatever is present. This script is
+# the plugin's one wrapper around that act, used for both first install
+# (panel state "missing") and update (binary present).
+#
+# Honesty contract, same as the serve guard: the script says exactly
+# what it did in one summary line on stdout (the panel shows it), keeps
+# the full installer output in a log, journals the outcome, and never
+# fails the shell — every path exits 0 except usage errors.
+#
+# Guards:
+#   - one run at a time (pidfile under the plugin state dir)
+#   - a 600s ceiling on the installer (timeout), so a wedged network
+#     read can never hang the panel forever
+#   - version is read before and after, and the summary reports both,
+#     so "already current" is distinguishable from "updated"
+#
+# Usage: tessera-install
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+log_file="$state_dir/install.log"
+run_pid_file="$state_dir/install.pid"
+install_url="https://tessera.kindlingai.dev/install"
+
+say() {
+  echo "tessera-install: $1" | systemd-cat -t tessera-install 2>/dev/null || true
+  echo "tessera-install: $1"
+}
+
+version_of() {
+  local bin
+  bin="$(command -v tesserax || true)"
+  if [[ -n $bin ]]; then
+    timeout 5 "$bin" --version 2>/dev/null | head -n 1 || true
+  fi
+}
+
+# One run at a time.
+if [[ -f $run_pid_file ]]; then
+  read -r old_pid < "$run_pid_file" || old_pid=""
+  if [[ -n $old_pid ]] && kill -0 "$old_pid" 2>/dev/null; then
+    say "an install/update is already running (pid $old_pid) — nothing started"
+    exit 0
+  fi
+fi
+
+if ! command -v curl >/dev/null 2>&1; then
+  say "curl not on PATH — cannot fetch the installer ($install_url)"
+  exit 0
+fi
+
+mkdir -p "$state_dir"
+echo $$ > "$run_pid_file"
+trap 'rm -f "$run_pid_file"' EXIT
+
+before="$(version_of)"
+if [[ -n $before ]]; then
+  say "updating tesserax (current: $before) via $install_url — log: $log_file"
+else
+  say "installing tesserax via $install_url — log: $log_file"
+fi
+
+{
+  echo "=== tessera-install $(date -Is) before: ${before:-<none>} ==="
+} >> "$log_file"
+
+if timeout 600 bash -c "set -o pipefail; curl -LsSf '$install_url' | sh" >> "$log_file" 2>&1; then
+  after="$(version_of)"
+  if [[ -z $after ]]; then
+    say "installer finished but tesserax is still not on PATH — see $log_file"
+  elif [[ -n $before && "$after" == "$before" ]]; then
+    say "already current: $after (installer re-run, nothing changed)"
+  elif [[ -n $before ]]; then
+    say "updated: $before -> $after — restart the server to run the new binary"
+  else
+    say "installed: $after — pick a recipe and press Start"
+  fi
+else
+  rc=$?
+  say "installer failed or timed out (exit $rc) — see $log_file"
+fi
+
+exit 0

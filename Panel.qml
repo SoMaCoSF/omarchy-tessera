@@ -33,6 +33,7 @@ Item {
   }
   readonly property string servePath: pluginDir + "bin/tessera-serve"
   readonly property string askPath: pluginDir + "bin/tessera-ask"
+  readonly property string installPath: pluginDir + "bin/tessera-install"
 
   implicitWidth: 560
   implicitHeight: 620
@@ -74,6 +75,18 @@ Item {
   }
 
   Process {
+    id: installProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.notice = String(text || "").trim()
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
     id: askProcess
     running: false
     stdout: StdioCollector {
@@ -94,6 +107,15 @@ Item {
     if (lifecycleProcess.running) return
     lifecycleProcess.command = [servePath, "stop"]
     lifecycleProcess.running = true
+  }
+
+  function installOrUpdate() {
+    if (installProcess.running) return
+    root.notice = probe.state === "missing"
+      ? "installing tesserax — this downloads the current release…"
+      : "updating tesserax — re-running the official installer…"
+    installProcess.command = [installPath]
+    installProcess.running = true
   }
 
   function ask() {
@@ -146,9 +168,35 @@ Item {
       Text {
         Layout.fillWidth: true
         visible: probe.state === "missing"
-        text: "No tesserax binary on PATH. Install Tessera (curl -LsSf https://tessera.kindlingai.dev/install | sh, or npx @kindlingai/tessera) and this panel lights up. Nothing else is needed."
+        text: "No tesserax binary on PATH. The Install button runs Tessera's official installer (curl -LsSf https://tessera.kindlingai.dev/install | sh) and reports the result here. Prefer a terminal? Run that command, or npx @kindlingai/tessera, yourself — same outcome."
         color: Color.foreground
         font.pixelSize: Style.font.body
+        wrapMode: Text.Wrap
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        visible: probe.state === "missing"
+        spacing: Style.space(8)
+
+        Button {
+          text: installProcess.running ? "Installing…" : "Install tesserax"
+          enabled: !installProcess.running
+          onClicked: root.installOrUpdate()
+        }
+
+        Button {
+          text: "Refresh"
+          onClicked: probe.refresh()
+        }
+      }
+
+      Text {
+        Layout.fillWidth: true
+        visible: probe.state === "missing" && root.notice !== ""
+        text: root.notice
+        color: Qt.darker(Color.foreground, 1.5)
+        font.pixelSize: Style.font.caption
         wrapMode: Text.Wrap
       }
 
@@ -224,6 +272,25 @@ Item {
             Button {
               text: "Refresh"
               onClicked: probe.refresh()
+            }
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+
+            Button {
+              text: installProcess.running ? "Updating…" : "Update tesserax"
+              enabled: !installProcess.running
+              onClicked: root.installOrUpdate()
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: "Update re-runs the official installer and reports the version change. A running server keeps its loaded binary until restarted."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
             }
           }
 

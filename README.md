@@ -14,16 +14,25 @@
 
 ## Status — read this first
 
-**Initial build (v0.1.0), 2026-11-29.** Honest state, in the open:
+**v0.2.0, 2026-11-29** (v0.1.0 was the initial build, same day).
+Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
   Tessera's documented HTTP responses; the manifest parses and
-  follows the upstream third-party plugin contract.
-- **UNVERIFIED:** acceptance on a real Omarchy shell (OMEN-01-class
-  hardware) is still pending — `omarchy plugin validate`, QML loading
-  under the real shell, and a live `tesserax` end-to-end run are all
-  still owed. Nothing below upgrades that.
+  follows the upstream third-party plugin contract. v0.2.0 adds
+  **Install / Update** in the panel (`bin/tessera-install`, the
+  official installer re-run — Tessera has no self-update command),
+  exercised end-to-end against a stub installer: fresh install,
+  already-current, version-bump update, concurrency guard, and the
+  HTTP-failure path.
+- **Proven on real hardware (omen-02, founder-operated,
+  2026-11-29):** the plugin installs via `omarchy plugin add`, and
+  the bar widget renders in the real shell — dimmed, correctly
+  reporting no `tesserax` on the box.
+- **UNVERIFIED:** `omarchy plugin validate`, the panel summon on the
+  real shell, an install through the panel, and a live `tesserax`
+  end-to-end run are still owed. Nothing below upgrades that.
 - **No Tessera code is copied.** The plugin invokes the external
   `tesserax` binary and its documented local API. Tessera is MIT,
   © 2026 Matt Mastracci — full attribution in [`NOTICE`](NOTICE).
@@ -68,7 +77,9 @@ Three kinds in one manifest (`somacomarchy.tessera`):
   port, loaded models from `GET /v1/models`, the `tesserax size`
   memory report for the configured recipe, recipe picker + Start/Stop,
   and an **Ask** box that sends one prompt to the loaded model over
-  `POST /v1/chat/completions` and shows the reply.
+  `POST /v1/chat/completions` and shows the reply. When `tesserax` is
+  missing, the panel offers **Install**; when it is present, **Update**
+  — both run `bin/tessera-install` (see below).
 
 ## How the bridge works
 
@@ -79,6 +90,8 @@ flowchart LR
   PNL[Panel.qml] --> PR
   PNL --> SV[bin/tessera-serve]
   PNL --> ASK[bin/tessera-ask]
+  PNL --> INS[bin/tessera-install]
+  INS -->|"curl installer (install = update)"| DL[tessera.kindlingai.dev/install]
   PR -->|"--version / size"| TX[tesserax binary]
   PR -->|"GET /health /version /v1/models"| API[tessera serve HTTP :port]
   SV -->|"serve --host 127.0.0.1 --port 0 --port-file"| TX
@@ -108,7 +121,7 @@ Surfaces wired, all read from the Tessera source at pinned commit
 ## Requirements
 
 - Omarchy 4.5.0+ (Quattro shell, third-party plugin support)
-- `tesserax` on PATH — install via
+- `tesserax` on PATH — or install it from the panel (below). By hand:
   `curl -LsSf https://tessera.kindlingai.dev/install | sh` or
   `npx @kindlingai/tessera`
 - `curl` and `jq` on PATH (the probe/ask scripts fail soft to a JSON
@@ -139,6 +152,26 @@ Set on the bar widget entry in `~/.config/omarchy/shell.json`
 
 The panel also accepts a summon payload: `{"recipe": "<name>"}`.
 
+## Installing and updating tesserax from the panel
+
+Tessera ships no self-update subcommand (checked at the pinned
+commit); its documented install route is also its update route —
+re-running the official installer installs the current release over
+whatever is present. `bin/tessera-install` is the plugin's one
+wrapper around that act:
+
+- **Install** (panel, when no binary is on PATH) and **Update**
+  (panel, when one is) both run it. The panel shows the script's
+  one-line verdict: installed version, `old -> new` on an update,
+  "already current" when nothing changed, or the failure with the
+  log path.
+- One run at a time (pidfile guard), a 600 s ceiling, full installer
+  output kept in `$XDG_STATE_HOME/omarchy/tessera/install.log`, and
+  the outcome journaled (`journalctl -t tessera-install`).
+- Updating does not disturb a running server: the loaded process
+  keeps its binary until you Stop/Start it, and the verdict line
+  says so.
+
 ## Honest seams — what is proven and what is not
 
 Proven on the build VM (no Omarchy shell exists here):
@@ -148,13 +181,20 @@ Proven on the build VM (no Omarchy shell exists here):
   `shell/plugins/README.md` + `docs/omarchy-shell.md` (schemaVersion 1,
   namespaced non-`omarchy.*` id, multi-kind entryPoints, barWidget
   defaults/schema/defaultSection).
-- The three `bin/` scripts pass `bash -n`; the probe (binary-missing
+- The four `bin/` scripts pass `bash -n`; the probe (binary-missing
   and serving paths, model list, port-file discovery, server version)
   and `tessera-ask` were exercised end-to-end against a local test
   double implementing Tessera's documented HTTP responses, and the
   serve guard's no-binary path exits 0 with its journal sentence. The
   binary-present/server-stopped path needs a real `tesserax` (none on
   this VM). This proves the bridge logic, **not** Tessera itself.
+- `bin/tessera-install` was exercised end-to-end against a stub
+  `curl` serving a fake installer (no network touched): fresh install,
+  already-current re-run, version-bump update (`9.9.9-test ->
+  10.0.0-test`), the one-at-a-time pidfile guard, and the HTTP-failure
+  path (stub exit 22, caught via pipefail) each produced the designed
+  one-line verdict. The real installer download has never run through
+  the panel here.
 - The four QML files pass a delimiter-balance scan (strings, comments
   and regex literals handled). No `qmllint` exists on this VM, so QML
   is graded syntactically plausible, not lint-verified.
@@ -178,9 +218,14 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
    the widget and panel therefore run their own probe instead of
    depending on it. If the accessor proves out, the duplicate probes
    collapse into the service.
+6. A real install/update through the panel: the official installer
+   downloading a real `tesserax` release on the box, and the panel's
+   progress/verdict flow around a download that takes minutes rather
+   than the stub's milliseconds.
 
-Nothing here is published, pushed, or submitted anywhere. Local
-build only.
+Version 0.1.0 of this plugin is published at
+[github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
+0.2.0 (install/update) is a local build until its push is approved.
 
 ## License
 
