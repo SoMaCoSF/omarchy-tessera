@@ -7,15 +7,21 @@
 #
 #   tessomaco status          probe summary (state, model, machine)
 #   tessomaco doctor          status + dependency facts (bun, CUDA)
+#                             + ask-path check (memory validity,
+#                             timed micro-completion, reply shape)
 #   tessomaco start [recipe] [backend]   backend: auto|gpu|cpu
 #   tessomaco stop
 #   tessomaco ask <prompt...> one question to the loaded model
 #   tessomaco log [n]         tail the serve log
 #   tessomaco mem [n]         the IMBUUID-keyed memory tail
 #   tessomaco update-check    plugin + tesserax update check (JSON)
-#   tessomaco update          update this plugin (shell mechanism)
+#   tessomaco update [--full] update this plugin end to end (update,
+#                             reinstall fallback, shell restart);
+#                             --full also updates tesserax first
 #   tessomaco install         install/update tesserax (official)
 #   tessomaco deps cuda|bun   dependency installs (terminal + sudo)
+#   tessomaco env ...         the .env secrets shelf (names only,
+#                             values never printed; bin/tessera-env)
 #   tessomaco infomarchy      install Infomarchy if missing
 #   tessomaco open            summon the panel
 #   tessomaco mcp-config      print the MCP client config for Tessera
@@ -46,6 +52,42 @@ case "$cmd" in
         "cuda toolkit: \(if .deps.cudaToolkit then "present (NVRTC found)" else "missing (GPU serving needs it; CPU works)" end)",
         "infomarchy: \(if .infomarchy.installed then "installed \(.infomarchy.version // "")" else "not installed" end)"
        else empty end)'
+    if [[ $cmd == "doctor" ]]; then
+      echo "--- ask path ---"
+      mem_file="$state_dir/mem.jsonl"
+      if [[ -f $mem_file ]]; then
+        m_total="$(wc -l < "$mem_file")"
+        m_bad=0
+        while IFS= read -r m_line; do
+          printf '%s' "$m_line" | jq -e '.' >/dev/null 2>&1 || m_bad=$((m_bad + 1))
+        done < "$mem_file"
+        echo "memory log: $m_total records, $m_bad invalid lines (any invalid line blanks the panel's thread — the probe reads the log as one JSON stream)"
+      else
+        echo "memory log: none yet"
+      fi
+      probe_json="$("$bin_dir/tessera-probe" 2>/dev/null || echo '{}')"
+      a_port="$(printf '%s' "$probe_json" | jq -r '.server.port // 8080')"
+      a_up="$(printf '%s' "$probe_json" | jq -r '.server.up // false')"
+      if [[ $a_up == "true" ]]; then
+        a_model="$(curl -sf -m 3 "http://127.0.0.1:$a_port/v1/models" 2>/dev/null \
+          | jq -r '.data[0].id // ""' 2>/dev/null || echo '')"
+        a_body="$(jq -n --arg m "$a_model" \
+          '{model: $m, messages: [{role: "user", content: "Reply with one word: ready"}], max_tokens: 64}')"
+        a_t0="$(date +%s)"
+        a_resp="$(curl -s -m 300 -w $'\n%{http_code}' -X POST \
+          "http://127.0.0.1:$a_port/v1/chat/completions" \
+          -H 'Content-Type: application/json' -d "$a_body" 2>/dev/null || echo '')"
+        a_elapsed="$(( $(date +%s) - a_t0 ))"
+        a_code="${a_resp##*$'\n'}"
+        a_payload="${a_resp%$'\n'*}"
+        a_finish="$(printf '%s' "$a_payload" | jq -r '.choices[0].finish_reason // "?"' 2>/dev/null || echo '?')"
+        a_clen="$(printf '%s' "$a_payload" | jq -r '(.choices[0].message.content // "") | length' 2>/dev/null || echo '?')"
+        a_rlen="$(printf '%s' "$a_payload" | jq -r '(.choices[0].message.reasoning_content // "") | length' 2>/dev/null || echo '?')"
+        echo "ask probe: HTTP ${a_code:-none} in ${a_elapsed}s — content $a_clen chars, reasoning $a_rlen chars, finish_reason $a_finish"
+      else
+        echo "ask probe: server not up — start it first, then re-run doctor"
+      fi
+    fi
     ;;
   start)
     exec "$bin_dir/tessera-serve" start "${1:-qwen3-0.6b}" "${2:-auto}"
@@ -68,13 +110,16 @@ case "$cmd" in
     exec "$bin_dir/tessera-update-check"
     ;;
   update)
-    exec "$bin_dir/plugin-update"
+    exec "$bin_dir/plugin-update" "$@"
     ;;
   install)
     exec "$bin_dir/tessera-install"
     ;;
   deps)
     exec "$bin_dir/tessera-deps" "${1:-}"
+    ;;
+  env)
+    exec "$bin_dir/tessera-env" "$@"
     ;;
   infomarchy)
     exec "$bin_dir/infomarchy-install"

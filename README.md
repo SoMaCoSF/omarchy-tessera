@@ -14,7 +14,7 @@
 
 ## Status — read this first
 
-**v0.9.0, 2026-11-29** (v0.1.0 was the initial build, same day).
+**v0.10.0, 2026-11-29** (v0.1.0 was the initial build, same day).
 Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
@@ -104,6 +104,17 @@ Honest state, in the open:
   expansion, machine-context — corrupt file preserved aside,
   never wiped), and **search v2** (debounce, scope chips, hit
   counts). Collapsible groups deferred to their own round.
+- **v0.10.0 (VM-verified, device check pending):** the station
+  round — the Update button now runs **all of the CLI**
+  (update → remove + re-add fallback for a stuck checkout →
+  detached shell restart; "Update everything" adds tesserax);
+  **text is selectable** on every reading surface; the **silent
+  ask** is diagnosed (corrupt-line-tolerant memory reads, replies
+  that cannot vanish, a Diagnose ask button reporting the reply's
+  shape); the panel is **Station-aware** (station display,
+  Prev/Next push, per-station persisted choices —
+  `docs/station-aware-panels.md`, SOM-DOC-10956); and a
+  **secrets shelf** (`tessomaco env`, values never printed).
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -256,6 +267,44 @@ wrapper around that act:
 - Updating does not disturb a running server: the loaded process
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
+
+## Station round (v0.10.0)
+
+Four founder reports, one round:
+
+- **The Update button does all of the CLI.** plugin-update now
+  runs the whole sequence: the update itself; if the checkout is
+  stuck (the known cause: an interactive update quit mid-diff),
+  an automatic remove + re-add carry-in (state lives outside the
+  checkout — nothing is lost); then a detached shell restart so
+  the new code loads. "Update everything" also updates tesserax
+  first when one is waiting. No terminal steps remain.
+- **Text is selectable.** The reading surfaces (conversation
+  replies, serve log, memory records, search results, MCP config,
+  the reply line) are read-only TextEdits: drag to select, Ctrl+C
+  copies. Plain Text items never select — that was the whole bug.
+- **The silent ask, diagnosed and closed.** Two real defects: the
+  probe read the memory log as one JSON stream, so a single
+  corrupt line blanked the whole thread (now per-line tolerant —
+  one bad line can no longer hide good records), and a good reply
+  could vanish when the panel cleared its reply line on refresh
+  (the reply now stays visible as well as threading). A Diagnose
+  ask button runs `tessomaco doctor`'s ask-path check: memory
+  validity, a timed micro-completion, and the reply's shape
+  (content vs reasoning chars, finish_reason).
+- **Station-aware.** When Yakumy/Station is installed, the probe
+  reads its status IPC: the panel shows its station, offers
+  Prev/Next station push (Station's sendToStation, active-window
+  semantics), and remembers backend / expansion / machine-context
+  per station. The full model — why panels strand under Station,
+  the push-before-show rule, the Infomarchy layer fight, the
+  cooperation asks — is `docs/station-aware-panels.md`
+  (SOM-DOC-10956), from the Station study (SOM-DOC-10957).
+- **Secrets shelf.** `bin/tessera-env` (`tessomaco env`): the
+  estate's KEYS discipline — values only in a mode-600 `.env` in
+  the state dir, set from a terminal, never printed; presence is
+  all the panel side sees. No consumer needs one yet; the shelf
+  precedes the need.
 
 ## Imbue-study adoptions (v0.9.0)
 
@@ -607,7 +656,10 @@ Conversation thread, Expand, Memory search, hex mark) and 0.8.0
 sizing, busy hex) and 0.9.0 (Imbue-study adoptions: blocker
 reasons, conversation fidelity, KPI strip, persisted panel state,
 search v2) — all published (0.8.0 and 0.9.0 pushed 2026-11-29 on
-the founder's tap). v0.5.0's update
+the founder's tap; 0.10.0, the station round — full-sequence
+self-healing update, selectable text, ask diagnosis, station
+awareness, env shelf — pushed the same day on his tap).
+v0.5.0's update
 check was verified against the live endpoints from the build VM:
 plugin latest read 0.4.0 (the then-current push) and the newest
 Tessera release read 0.4.11, matching the founder's box. The plugin

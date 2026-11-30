@@ -1,24 +1,34 @@
 #!/bin/bash
 
-# somacomarchy.tessera self-update: apply the shell's own plugin
-# update for THIS plugin. The shell owns the mechanism (fetch, diff,
-# fast-forward of the plugin's git checkout); this script is the
-# panel's one wrapper around it, with the same honesty contract as
-# the other bin/ scripts: pidfile guard, full log, one-line verdict,
-# exit 0 on every handled path.
+# somacomarchy.tessera self-update: the Update button does ALL of
+# the CLI, end to end (founder directive 2026-11-29 — no terminal
+# steps left for the operator):
 #
-# After a successful update the running shell still holds the old
-# QML (keepLoaded panels load code at summon/start), so the verdict
-# says to restart the shell — that restart is the operator's act,
-# never done from here.
+#   1. (with --full) update tesserax itself via the official
+#      installer, when the update check says one is available.
+#   2. Update the plugin via `omarchy plugin update --yes`.
+#   3. If that fails — the known stuck state is a checkout left
+#      mid-diff by an interrupted interactive update — fall back
+#      to the reliable carry-in: remove + re-add --enable. Plugin
+#      state lives in ~/.local/state, not the checkout, so nothing
+#      the operator owns is lost.
+#   4. On any successful change, restart the shell (detached, 2s
+#      delay) so the new QML actually loads; the panel dies with
+#      the shell and is re-summoned after.
 #
-# Usage: plugin-update
+# Full log at plugin-update.log; one-line verdicts on stdout.
+# Exit 0 on every handled path.
+#
+# Usage: plugin-update [--full]
 
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
 log_file="$state_dir/plugin-update.log"
 run_pid_file="$state_dir/plugin-update.pid"
 plugin_id="somacomarchy.tessera"
+plugin_url="https://github.com/SoMaCoSF/omarchy-tessera"
 plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$plugin_id"
+full=0
+[[ ${1:-} == "--full" ]] && full=1
 
 say() {
   echo "plugin-update: $1" | systemd-cat -t plugin-update 2>/dev/null || true
@@ -48,24 +58,73 @@ mkdir -p "$state_dir"
 echo $$ > "$run_pid_file"
 trap 'rm -f "$run_pid_file"' EXIT
 
+changed=0
+notes=()
+
+# --- step 1: tesserax itself (--full only, and only when the
+# read-only check says an update exists)
+if [[ $full -eq 1 ]]; then
+  here="$(cd "$(dirname "$0")" && pwd)"
+  check="$("$here/tessera-update-check" 2>/dev/null || echo '')"
+  t_avail="$(printf '%s' "$check" | jq -r '.tessera.updateAvailable // false' 2>/dev/null || echo false)"
+  if [[ $t_avail == "true" ]]; then
+    t_before="$(printf '%s' "$check" | jq -r '.tessera.installed // "?"' 2>/dev/null || echo '?')"
+    t_latest="$(printf '%s' "$check" | jq -r '.tessera.latest // "?"' 2>/dev/null || echo '?')"
+    say "updating tesserax $t_before -> $t_latest via the official installer"
+    if "$here/tessera-install" >> "$log_file" 2>&1; then
+      changed=1
+      notes+=("tesserax -> $t_latest")
+    else
+      say "tesserax update failed — see $log_file (continuing with the plugin)"
+    fi
+  else
+    say "tesserax already current — plugin only"
+  fi
+fi
+
+# --- step 2: the plugin update, with the carry-in fallback
 before="$(version_of)"
-say "updating plugin $plugin_id (current: ${before:-unknown}) — log: $log_file"
 {
-  echo "=== plugin-update $(date -Is) before: ${before:-<none>} ==="
+  echo "=== plugin-update $(date -Is) before: ${before:-<none>} full: $full ==="
 } >> "$log_file"
 
 if timeout 300 omarchy plugin update "$plugin_id" --yes >> "$log_file" 2>&1; then
   after="$(version_of)"
   if [[ -n $after && -n $before && "$after" != "$before" ]]; then
-    say "updated: plugin $before -> $after — restart the shell to load it: omarchy restart shell"
+    changed=1
+    notes+=("plugin $before -> $after")
+    say "updated: plugin $before -> $after"
   elif [[ -n $after ]]; then
-    say "already current: plugin $after (no newer version on the remote)"
+    say "plugin already current: $after (no newer version on the remote)"
   else
     say "update ran, but the installed version could not be read back — see $log_file"
   fi
 else
   rc=$?
-  say "plugin update failed or timed out (exit $rc) — see $log_file"
+  say "omarchy plugin update failed (exit $rc) — falling back to remove + re-add (state is preserved; it lives outside the checkout)"
+  {
+    echo "--- fallback: remove + re-add ---"
+  } >> "$log_file"
+  omarchy plugin remove "$plugin_id" >> "$log_file" 2>&1 || true
+  if omarchy plugin add "$plugin_url" --enable --yes >> "$log_file" 2>&1; then
+    after="$(version_of)"
+    changed=1
+    notes+=("plugin reinstalled at ${after:-unknown version}")
+    say "reinstalled: plugin at ${after:-unknown version} (the update path was stuck; the carry-in was used)"
+  else
+    say "plugin update AND the remove + re-add fallback both failed — see $log_file"
+    exit 0
+  fi
+fi
+
+# --- step 3: restart the shell so the new code loads, detached so
+# this script (and the panel's verdict) finish first
+if [[ $changed -eq 1 ]]; then
+  summary="$(IFS='; '; echo "${notes[*]}")"
+  say "done: $summary — restarting the shell in 2s to load it; re-summon the panel after"
+  setsid nohup bash -c 'sleep 2; omarchy restart shell' >/dev/null 2>&1 &
+else
+  say "nothing to restart: no changes were applied"
 fi
 
 exit 0

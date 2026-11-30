@@ -100,22 +100,51 @@ Item {
   }
 
   // Persisted panel choices (probe ui block, written by
-  // bin/tessera-ui-state): applied once, on the first status.
+  // bin/tessera-ui-state): applied on the first status, and again
+  // when the station changes — choices are remembered PER STATION
+  // when Station is present (keys "s<station>.<name>"), globally
+  // otherwise (docs/station-aware-panels.md, SOM-DOC-10956).
   property bool uiLoaded: false
+  property int uiStationApplied: -1
   readonly property string uiStatePath: pluginDir + "bin/tessera-ui-state"
 
   function applyUiState() {
-    if (uiLoaded || !probe.status) return
+    if (!probe.status) return
+    var cur = probe.stationInfo ? probe.stationCurrent : 0
+    if (uiLoaded && uiStationApplied === cur) return
     uiLoaded = true
+    uiStationApplied = cur
     var ui = probe.uiState
-    if (ui.backend) root.backend = String(ui.backend)
-    if (ui.expanded !== undefined) root.expanded = !!ui.expanded
-    if (ui.attachMachine !== undefined) root.attachMachine = !!ui.attachMachine
+    var pre = cur > 0 ? "s" + cur + "." : ""
+    function pick(k) { return ui[pre + k] !== undefined ? ui[pre + k] : ui[k] }
+    var b = pick("backend")
+    if (b) root.backend = String(b)
+    var ex = pick("expanded")
+    if (ex !== undefined) root.expanded = !!ex
+    var am = pick("attachMachine")
+    if (am !== undefined) root.attachMachine = !!am
   }
 
   function saveUi(key, value) {
-    uiStateProcess.command = [uiStatePath, "set", key, String(value)]
+    var k = key
+    if (probe.stationInfo && probe.stationCurrent > 0)
+      k = "s" + probe.stationCurrent + "." + key
+    uiStateProcess.command = [uiStatePath, "set", k, String(value)]
     uiStateProcess.running = true
+  }
+
+  // Push this panel's window to another station, through Station's
+  // own IPC: sendToStation moves the ACTIVE window and the desktop
+  // follows. Clicking the button focuses this panel first, which
+  // is what makes the panel the active window. Push-before-show is
+  // the design rule (a panel stranded on another station drags the
+  // whole desktop to it via Station's follow-focus).
+  function pushPanel(n) {
+    if (stationProcess.running) return
+    root.notice = "pushing the panel to station " + n + "…"
+    stationProcess.command = ["omarchy-shell", "yakumy.station",
+                              "sendToStation", String(n)]
+    stationProcess.running = true
   }
 
   Connections {
@@ -200,10 +229,12 @@ Item {
           // not in the thread.
           root.reply = out
         } else {
-          // The exchange is already in the memory log (tessera-ask
-          // records it); refreshing the probe threads it into the
-          // Conversation view.
-          root.reply = ""
+          // The reply stays on the status line AND threads into
+          // the Conversation view via the memory log. Earlier the
+          // line was cleared on refresh — if the log write or the
+          // thread read hiccuped, a good reply vanished without a
+          // trace. Belt and braces: it cannot disappear now.
+          root.reply = out
           probe.refresh()
         }
       }
@@ -275,6 +306,30 @@ Item {
   Process {
     id: uiStateProcess
     running: false
+  }
+
+  Process {
+    id: doctorProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.reply = String(text || "").trim()
+      }
+    }
+  }
+
+  Process {
+    id: stationProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        var out = String(text || "").trim()
+        if (out !== "") root.notice = out
+        probe.refresh()
+      }
+    }
   }
 
   function installCuda() {
@@ -353,11 +408,20 @@ Item {
     updateCheckProcess.running = true
   }
 
-  function updatePlugin() {
+  function updatePlugin(full) {
     if (pluginUpdateProcess.running) return
-    root.notice = "updating the plugin…"
-    pluginUpdateProcess.command = [pluginUpdatePath]
+    root.notice = full ? "updating tesserax + the plugin, then restarting the shell…"
+                       : "updating the plugin, then restarting the shell…"
+    pluginUpdateProcess.command = full ? [pluginUpdatePath, "--full"]
+                                       : [pluginUpdatePath]
     pluginUpdateProcess.running = true
+  }
+
+  function diagnoseAsk() {
+    if (doctorProcess.running) return
+    root.reply = "diagnosing the ask path…"
+    doctorProcess.command = [tessomacoPath, "doctor"]
+    doctorProcess.running = true
   }
 
   function linkTessomaco() {
@@ -583,14 +647,20 @@ Item {
             wrapMode: Text.Wrap
           }
 
-          Text {
+          // Selectable text (founder, 2026-11-29: "i cant select
+          // text"): the reading surfaces are read-only TextEdits —
+          // drag to select, Ctrl+C copies. Plain Text items do not
+          // select.
+          TextEdit {
             Layout.fillWidth: true
             visible: probe.logTailText !== ""
             text: probe.logTailText
+            readOnly: true
+            selectByMouse: true
             color: Qt.darker(Color.foreground, 1.5)
             font.family: "monospace"
             font.pixelSize: Style.font.caption
-            wrapMode: Text.WrapAnywhere
+            wrapMode: TextEdit.WrapAnywhere
           }
 
           RowLayout {
@@ -733,7 +803,15 @@ Item {
               visible: !!(root.updateInfo && root.updateInfo.plugin
                           && root.updateInfo.plugin.updateAvailable)
               enabled: !pluginUpdateProcess.running
-              onClicked: root.updatePlugin()
+              onClicked: root.updatePlugin(false)
+            }
+
+            Button {
+              text: "Update everything"
+              visible: !!(root.updateInfo && root.updateInfo.tessera
+                          && root.updateInfo.tessera.updateAvailable)
+              enabled: !pluginUpdateProcess.running
+              onClicked: root.updatePlugin(true)
             }
 
             Text {
@@ -749,13 +827,65 @@ Item {
                   : "plugin: current (" + p.current + ")")
                 else lines.push("plugin: check failed")
                 if (t.checked) lines.push(t.updateAvailable
-                  ? "tesserax: " + t.current + " -> " + t.latest + " available (Update tesserax, in Server above)"
+                  ? "tesserax: " + t.current + " -> " + t.latest + " available (Update everything covers it)"
                   : "tesserax: current (" + (t.current || "?") + ")")
                 else lines.push("tesserax: check failed")
                 return lines.join("\n")
               }
               color: Color.foreground
               font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            text: "The update buttons run the whole sequence: the update itself, a remove + re-add if the checkout is stuck, then a shell restart to load the new code. Nothing is left for a terminal."
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+        }
+      }
+
+      GroupBox {
+        Layout.fillWidth: true
+        title: "Station"
+        visible: probe.stationInfo !== null
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(8)
+
+          Text {
+            Layout.fillWidth: true
+            text: probe.stationLine
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+
+            Button {
+              text: "← Prev station"
+              enabled: probe.stationCurrent > 1 && !stationProcess.running
+              onClicked: root.pushPanel(probe.stationCurrent - 1)
+            }
+
+            Button {
+              text: "Next station →"
+              enabled: probe.stationCurrent < 10 && !stationProcess.running
+              onClicked: root.pushPanel(probe.stationCurrent + 1)
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: "Push moves this panel's window (it is the active window when you click) and the desktop follows. Backend, expansion and machine-context are remembered per station."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
               wrapMode: Text.Wrap
             }
           }
@@ -944,13 +1074,15 @@ Item {
             wrapMode: Text.Wrap
           }
 
-          Text {
+          TextEdit {
             Layout.fillWidth: true
             text: "{\n  \"mcpServers\": {\n    \"tessera\": {\n      \"command\": \"" + probe.binaryPath + "\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
+            readOnly: true
+            selectByMouse: true
             color: Qt.darker(Color.foreground, 1.5)
             font.family: "monospace"
             font.pixelSize: Style.font.caption
-            wrapMode: Text.WrapAnywhere
+            wrapMode: TextEdit.WrapAnywhere
           }
 
           Button {
@@ -968,14 +1100,16 @@ Item {
           anchors.fill: parent
           spacing: Style.space(8)
 
-          Text {
+          TextEdit {
             Layout.fillWidth: true
             visible: probe.memTailText !== ""
             text: probe.memTailText
+            readOnly: true
+            selectByMouse: true
             color: Color.foreground
             font.family: "monospace"
             font.pixelSize: Style.font.caption
-            wrapMode: Text.WrapAnywhere
+            wrapMode: TextEdit.WrapAnywhere
           }
 
           Text {
@@ -1043,14 +1177,16 @@ Item {
             }
           }
 
-          Text {
+          TextEdit {
             Layout.fillWidth: true
             visible: root.memQuery.trim() !== ""
             text: root.memSearchResult.text
+            readOnly: true
+            selectByMouse: true
             color: Color.foreground
             font.family: "monospace"
             font.pixelSize: Style.font.caption
-            wrapMode: Text.WrapAnywhere
+            wrapMode: TextEdit.WrapAnywhere
           }
 
           Text {
@@ -1155,15 +1291,17 @@ Item {
                 font.pixelSize: Style.font.caption
               }
 
-              Text {
+              TextEdit {
                 Layout.fillWidth: true
                 text: modelData.pending
                   ? "asking… " + root.askElapsed + "s — generation is the slow part on CPU; the hex spins while it works"
                   : String(modelData.reply || "")
+                readOnly: true
+                selectByMouse: true
                 color: modelData.pending
                   ? Qt.darker(Color.foreground, 1.4) : Color.foreground
                 font.pixelSize: Style.font.body
-                wrapMode: Text.Wrap
+                wrapMode: TextEdit.Wrap
               }
             }
 
@@ -1176,13 +1314,15 @@ Item {
             }
           }
 
-          Text {
+          TextEdit {
             Layout.fillWidth: true
             visible: root.reply !== ""
             text: root.reply
+            readOnly: true
+            selectByMouse: true
             color: Color.foreground
             font.pixelSize: Style.font.body
-            wrapMode: Text.Wrap
+            wrapMode: TextEdit.Wrap
           }
 
           RowLayout {
@@ -1221,6 +1361,12 @@ Item {
                 root.attachMachine = checked
                 root.saveUi("attachMachine", root.attachMachine)
               }
+            }
+
+            Button {
+              text: doctorProcess.running ? "Diagnosing…" : "Diagnose ask"
+              enabled: !doctorProcess.running
+              onClicked: root.diagnoseAsk()
             }
 
             Button {

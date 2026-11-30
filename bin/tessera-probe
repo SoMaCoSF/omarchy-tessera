@@ -189,10 +189,17 @@ fi
 mem_tail='[]'
 convo_tail='[]'
 if [[ -f $state_dir/mem.jsonl ]]; then
+  # Per-line tolerant parse (jq -R fromjson?): one corrupt line —
+  # an interrupted append, a hand edit — must not blank the whole
+  # tail. The whole-stream jq -s this replaces did exactly that:
+  # a single bad line and the Conversation thread read empty while
+  # the records sat intact on disk.
   mem_tail="$(tail -n 6 "$state_dir/mem.jsonl" 2>/dev/null \
+    | jq -R 'fromjson? // empty' \
     | jq -s 'map({id: .id, ts: .ts, kind: .kind, summary: .summary})' \
       2>/dev/null || echo '[]')"
   convo_tail="$(tail -n 60 "$state_dir/mem.jsonl" 2>/dev/null \
+    | jq -R 'fromjson? // empty' \
     | jq -s '[.[] | select(.kind == "ask" and .body.reply != null)
              | {ts: .ts, prompt: .body.prompt, reply: .body.reply,
                 model: .body.model}]
@@ -202,6 +209,22 @@ fi
 mem_count=0
 if [[ -f $state_dir/mem.jsonl ]]; then
   mem_count="$(wc -l < "$state_dir/mem.jsonl" 2>/dev/null || echo 0)"
+fi
+
+# Station awareness (Yakumy/Station, when installed): its status
+# IPC returns the current station and the workspace map. Absent or
+# unparseable -> null; the panel simply has no station dimension
+# (docs/station-aware-panels.md, SOM-DOC-10956).
+station='null'
+if command -v omarchy-shell >/dev/null 2>&1; then
+  s_raw="$(timeout 3 omarchy-shell yakumy.station status 2>/dev/null || echo '')"
+  if [[ -n $s_raw ]] && printf '%s' "$s_raw" | jq -e '.' >/dev/null 2>&1; then
+    station="$(printf '%s' "$s_raw" | jq -c \
+      '{current: .station,
+        mode: (.workspaceMap.mode // "station"),
+        outputs: (.workspaceMap.outputs // []),
+        counts: (.workspaceMap.counts // null)}' 2>/dev/null || echo 'null')"
+  fi
 fi
 
 # Panel UI state (bin/tessera-ui-state): the operator's own panel
@@ -231,6 +254,7 @@ jq -n \
   --argjson convoTail "$convo_tail" \
   --argjson memCount "${mem_count:-0}" \
   --argjson uiState "$ui_state" \
+  --argjson station "$station" \
   '{binary: (if $binary == "" then null else $binary end),
     version: (if $version == "" then null else $version end),
     server: {up: $up, port: $port, models: $models,
@@ -246,4 +270,5 @@ jq -n \
     memTail: $memTail,
     convoTail: $convoTail,
     memCount: $memCount,
-    ui: $uiState}'
+    ui: $uiState,
+    station: $station}'

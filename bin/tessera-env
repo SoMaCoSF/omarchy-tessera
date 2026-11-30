@@ -1,0 +1,86 @@
+#!/bin/bash
+
+# somacomarchy.tessera secrets: the .env file, under the estate's
+# KEYS discipline (Imbue's conducted-load law, at harness scale):
+#
+#   - Values live ONLY in ~/.local/state/omarchy/tessera/.env,
+#     mode 600, created on first set. Never in the plugin repo,
+#     never in the memory log, never in a panel field, never
+#     printed by any verb in this harness.
+#   - Presence is public inside the harness (name + SET/unset);
+#     values are not. `list` shows names only.
+#   - Setting a value happens in a terminal, typed silently —
+#     the panel never takes a secret.
+#
+# Nothing in the plugin needs a secret today (the server is
+# loopback, the model is local). This is the shelf, built before
+# the first consumer — a remote endpoint token, a hosted MCP
+# credential — so the consumer never invents its own storage.
+#
+# Usage:
+#   tessera-env list            names + SET/unset
+#   tessera-env set <NAME>      prompt silently, store
+#   tessera-env unset <NAME>    remove
+#   tessera-env present <NAME>  exit 0 when set (for scripts)
+
+env_file="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera/.env"
+
+valid_name() { [[ $1 =~ ^[A-Z][A-Z0-9_]*$ ]]; }
+
+value_of() {
+  [[ -f $env_file ]] || return 1
+  local v
+  v="$(grep -E "^$1=" "$env_file" 2>/dev/null | head -n 1 | cut -d= -f2-)"
+  [[ -n $v ]] && printf '%s' "$v"
+}
+
+case "${1:-list}" in
+  list)
+    if [[ ! -f $env_file ]]; then
+      echo "tessera-env: no .env yet ($env_file) — nothing set"
+      exit 0
+    fi
+    while IFS= read -r line; do
+      name="${line%%=*}"
+      valid_name "$name" || continue
+      if [[ -n ${line#*=} ]]; then echo "$name: SET"; else echo "$name: unset"; fi
+    done < "$env_file"
+    ;;
+  set)
+    name="${2:-}"
+    if ! valid_name "$name"; then
+      echo "tessera-env: name must be UPPER_SNAKE (got '${name:-}')" >&2
+      exit 2
+    fi
+    read -r -s -p "value for $name (input hidden): " value
+    echo
+    mkdir -p "$(dirname "$env_file")"
+    touch "$env_file"
+    chmod 600 "$env_file"
+    tmp="$(mktemp)"
+    grep -v -E "^$name=" "$env_file" > "$tmp" || true
+    printf '%s=%s\n' "$name" "$value" >> "$tmp"
+    mv "$tmp" "$env_file"
+    chmod 600 "$env_file"
+    echo "tessera-env: $name stored (value never printed)"
+    ;;
+  unset)
+    name="${2:-}"
+    if [[ -f $env_file ]]; then
+      tmp="$(mktemp)"
+      grep -v -E "^$name=" "$env_file" > "$tmp" || true
+      mv "$tmp" "$env_file"
+      chmod 600 "$env_file"
+    fi
+    echo "tessera-env: $name removed"
+    ;;
+  present)
+    name="${2:-}"
+    v="$(value_of "$name" || true)"
+    [[ -n $v ]]
+    ;;
+  *)
+    echo "usage: tessera-env list|set <NAME>|unset <NAME>|present <NAME>" >&2
+    exit 2
+    ;;
+esac

@@ -193,10 +193,25 @@ Item {
     if (sizeLine !== "") bits.push(sizeLine.indexOf("fits") !== -1
       ? "fit ok" : "fit NO")
     bits.push("mem " + (status.memCount || 0) + " records")
+    if (stationInfo) bits.push("st " + stationCurrent)
     return bits.join("  ·  ")
   }
 
   readonly property var uiState: status && status.ui ? status.ui : ({})
+
+  // Station (Yakumy/Station) awareness: null when Station is not
+  // installed or its status IPC did not answer.
+  readonly property var stationInfo: status && status.station
+    ? status.station : null
+  readonly property int stationCurrent: stationInfo
+    ? Number(stationInfo.current || 0) : 0
+  readonly property string stationLine: {
+    if (!stationInfo) return ""
+    var outs = stationInfo.outputs || []
+    return "station " + stationCurrent
+      + (stationInfo.mode ? " · " + stationInfo.mode + " mode" : "")
+      + (outs.length > 0 ? " · " + outs.join(", ") : "")
+  }
 
   // Everything-Search-at-harness-scale, v2: case-insensitive line
   // match over the texts the probe carries, with scopes and counts

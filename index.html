@@ -141,7 +141,7 @@ The engine stays a native process beside the shell.</p>
 <text x="1376" y="996" font-size="13" fill="#C9A227" text-anchor="end" font-weight="700" letter-spacing="0.08em" >BRIDGE, NOT CONTAINER.</text>
 </svg>
 </div>
-<div class="status">STATUS — v0.9.0 (2026-11-29). On real hardware (omen-02,
+<div class="status">STATUS — v0.10.0 (2026-11-29). On real hardware (omen-02,
 founder-operated): the plugin installs, the bar widget renders in the shell, the panel
 summons and renders (0.2.1 fixed the first build, which silently rendered nowhere — a
 panel must own its own FloatingWindow), and Install tesserax through the panel downloaded
@@ -169,9 +169,13 @@ top patterns: the whole panel scrolls (it clipped before), the prompt takes focu
 open, Esc closes, sizing clamps to the screen, and the hex spins while work is in
 flight. v0.9.0 adds the Imbue-study set: blocker reasons on gated actions, conversation
 fidelity (pending slot with elapsed time, reply meta, a real composer), a KPI strip,
-persisted panel state, and scoped search with hit counts. Still owed, and stated as
-owed — not implied done: plugin validate, a panel Update against a real newer release,
-and a GPU-backed run.</div>
+persisted panel state, and scoped search with hit counts. v0.10.0 is the station round:
+the Update button runs the whole CLI sequence itself (with a reinstall fallback and a
+shell restart), text is selectable everywhere it is read, the silent-ask failure is
+diagnosed and closed, and the panel is Station-aware — it knows its station, can push
+itself between stations, and remembers its choices per station
+(docs/station-aware-panels.md). Still owed, and stated as owed — not implied done:
+plugin validate, a panel Update against a real newer release, and a GPU-backed run.</div>
 <p class="links">
 Upstream: <a href="https://github.com/kindlingai/tessera">github.com/kindlingai/tessera</a> — Tessera, by Kindling AI<br>
 Interactive plate: <a href="infographic/tessera-bridge.html">infographic/tessera-bridge.html</a> ·
