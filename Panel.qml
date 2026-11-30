@@ -69,6 +69,15 @@ Item {
   // on", which a bare prompt cannot answer truthfully).
   property bool attachMachine: false
 
+  // Expanded window (the Imbue lesson: a conversation surface must
+  // be able to go big). Toggled from the header; the FloatingWindow
+  // resizes around the same content.
+  property bool expanded: false
+
+  // Memory search query (Everything Search, at harness scale: the
+  // records and the serve log, nothing else pretended).
+  property string memQuery: ""
+
   function open(payloadJson) {
     if (payloadJson) {
       try {
@@ -133,7 +142,18 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: function (text) {
-        root.reply = String(text || "").trim()
+        var out = String(text || "").trim()
+        if (out.indexOf("tessera-ask:") === 0) {
+          // A verdict, not a reply: it belongs on the status line,
+          // not in the thread.
+          root.reply = out
+        } else {
+          // The exchange is already in the memory log (tessera-ask
+          // records it); refreshing the probe threads it into the
+          // Conversation view.
+          root.reply = ""
+          probe.refresh()
+        }
       }
     }
   }
@@ -296,8 +316,8 @@ Item {
     id: window
     title: "Tessera"
     color: Color.popups.background
-    implicitWidth: 560
-    implicitHeight: 620
+    implicitWidth: root.expanded ? 900 : 560
+    implicitHeight: root.expanded ? 900 : 620
     visible: false
 
     onVisibleChanged: {
@@ -316,6 +336,35 @@ Item {
 
       RowLayout {
         Layout.fillWidth: true
+
+        // The Imbue hex mark: a hexagon is an identity-bearing tile
+        // in the estate's grammar, and gold means live — the same
+        // sentence the bar widget's dot tells, in the panel.
+        Canvas {
+          id: hexMark
+          width: 22
+          height: 22
+          property bool live: probe.state === "serving"
+          onLiveChanged: requestPaint()
+          onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            ctx.beginPath()
+            for (var i = 0; i < 6; i++) {
+              var a = Math.PI / 3 * i + Math.PI / 6
+              var x = width / 2 + (width / 2 - 2) * Math.cos(a)
+              var y = height / 2 + (height / 2 - 2) * Math.sin(a)
+              if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+            }
+            ctx.closePath()
+            ctx.lineWidth = 2
+            ctx.strokeStyle = live ? "#C9A227"
+              : String(Qt.darker(Color.foreground, 1.6))
+            if (live) { ctx.fillStyle = "#C9A227"; ctx.fill() }
+            ctx.stroke()
+          }
+        }
+
         Text {
           text: "TESSERA"
           color: Color.accent
@@ -331,6 +380,10 @@ Item {
           color: Color.foreground
           font.pixelSize: Style.font.body
           horizontalAlignment: Text.AlignRight
+        }
+        Button {
+          text: root.expanded ? "Shrink" : "Expand"
+          onClicked: root.expanded = !root.expanded
         }
       }
 
@@ -808,6 +861,23 @@ Item {
             wrapMode: Text.Wrap
           }
 
+          TextField {
+            Layout.fillWidth: true
+            placeholderText: "search the records and the serve log…"
+            text: root.memQuery
+            onTextChanged: root.memQuery = text
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: root.memQuery.trim() !== ""
+            text: probe.searchLines(root.memQuery)
+            color: Color.foreground
+            font.family: "monospace"
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WrapAnywhere
+          }
+
           Text {
             Layout.fillWidth: true
             text: "An append-only local log keyed by provisional IMBUUIDs (bin/tessera-mem). Local only; the IDs key this log and claim no registry authority."
@@ -866,12 +936,65 @@ Item {
       GroupBox {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        title: "Ask the model"
+        title: "Conversation"
         visible: probe.state === "serving"
 
         ColumnLayout {
           anchors.fill: parent
           spacing: Style.space(8)
+
+          // The thread: exchanges from the memory log (probe
+          // convoTail), so the conversation survives the panel —
+          // Imbue's MUSE panel shape at harness scale. Each ask is
+          // still a single-shot completion underneath; the thread
+          // is the log's, honestly labelled in the caption below.
+          ListView {
+            id: convoView
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: Style.space(10)
+            model: probe.convoEntries
+            onCountChanged: positionViewAtEnd()
+
+            delegate: ColumnLayout {
+              width: ListView.view.width
+              spacing: Style.space(2)
+
+              Text {
+                Layout.fillWidth: true
+                text: "you — " + String(modelData.prompt || "")
+                color: Color.accent
+                font.pixelSize: Style.font.body
+                wrapMode: Text.Wrap
+              }
+
+              Text {
+                Layout.fillWidth: true
+                text: String(modelData.reply || "")
+                color: Color.foreground
+                font.pixelSize: Style.font.body
+                wrapMode: Text.Wrap
+              }
+            }
+
+            Text {
+              anchors.centerIn: parent
+              visible: convoView.count === 0
+              text: "No exchanges yet — ask below."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.body
+            }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: root.reply !== ""
+            text: root.reply
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
 
           RowLayout {
             Layout.fillWidth: true
@@ -900,25 +1023,12 @@ Item {
 
           Text {
             Layout.fillWidth: true
-            visible: root.attachMachine
-            text: "The panel's own machine readings (GPU, CPU/RAM/disk, fit) are prepended to your prompt, so the model answers about this box."
+            text: (root.attachMachine
+              ? "Machine context on: the panel's readings are prepended to your prompt. " : "")
+              + "The thread is the memory log's last exchanges; each ask is one completion, the model does not see the thread."
             color: Qt.darker(Color.foreground, 1.5)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
-          }
-
-          ScrollView {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-
-            TextArea {
-              text: root.reply
-              readOnly: true
-              wrapMode: TextArea.Wrap
-              color: Color.foreground
-              font.pixelSize: Style.font.body
-              background: Rectangle { color: "transparent" }
-            }
           }
         }
       }

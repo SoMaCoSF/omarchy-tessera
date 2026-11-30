@@ -170,6 +170,32 @@ Item {
   readonly property string binaryPath: status && status.binary
     ? String(status.binary) : "tesserax"
 
+  // Conversation entries (probe convoTail): [{ts, prompt, reply}]
+  // from the memory log's ask records — the thread persists across
+  // panel opens because the log does.
+  readonly property var convoEntries: status
+    && Array.isArray(status.convoTail) ? status.convoTail : []
+
+  // Everything-Search-at-harness-scale: case-insensitive line match
+  // over the two texts the probe already carries — the memory tail
+  // and the serve log tail. Nothing else is pretended searchable.
+  function searchLines(query) {
+    var q = String(query || "").trim().toLowerCase()
+    if (q === "") return ""
+    var pools = []
+    if (memTailText !== "") pools.push(memTailText)
+    if (logTailText !== "") pools.push(logTailText)
+    var hits = []
+    for (var p = 0; p < pools.length; p++) {
+      var lines = pools[p].split("\n")
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].toLowerCase().indexOf(q) !== -1) hits.push(lines[i])
+      }
+    }
+    return hits.length > 0 ? hits.join("\n")
+      : "no lines match '" + query + "' in the memory tail or the serve log tail"
+  }
+
   // Dependency + companion views (probe deps / infomarchy blocks).
   readonly property var depsInfo: status && status.deps ? status.deps : null
   readonly property bool bunPresent: !!(depsInfo && depsInfo.bun)

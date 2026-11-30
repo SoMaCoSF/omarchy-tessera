@@ -183,12 +183,19 @@ if [[ -f $serve_log ]]; then
 fi
 
 # Memory tail (bin/tessera-mem's append-only log): last 6 records,
-# display fields only.
+# display fields only. Plus the conversation tail: the last 6 ask
+# records with their prompt/reply bodies, for the panel's threaded
+# Conversation view (the Imbue MUSE panel's shape, at harness size).
 mem_tail='[]'
+convo_tail='[]'
 if [[ -f $state_dir/mem.jsonl ]]; then
   mem_tail="$(tail -n 6 "$state_dir/mem.jsonl" 2>/dev/null \
     | jq -s 'map({id: .id, ts: .ts, kind: .kind, summary: .summary})' \
       2>/dev/null || echo '[]')"
+  convo_tail="$(tail -n 60 "$state_dir/mem.jsonl" 2>/dev/null \
+    | jq -s '[.[] | select(.kind == "ask" and .body.reply != null)
+             | {ts: .ts, prompt: .body.prompt, reply: .body.reply}]
+             | .[-6:]' 2>/dev/null || echo '[]')"
 fi
 
 jq -n \
@@ -207,6 +214,7 @@ jq -n \
   --argjson deps "$deps" \
   --argjson infomarchy "$infomarchy" \
   --argjson memTail "$mem_tail" \
+  --argjson convoTail "$convo_tail" \
   '{binary: (if $binary == "" then null else $binary end),
     version: (if $version == "" then null else $version end),
     server: {up: $up, port: $port, models: $models,
@@ -219,4 +227,5 @@ jq -n \
     host: $host,
     deps: $deps,
     infomarchy: $infomarchy,
-    memTail: $memTail}'
+    memTail: $memTail,
+    convoTail: $convoTail}'

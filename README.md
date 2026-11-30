@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.6.1, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.6.1 is a local build until pushed). Honest state, in the open:
+**v0.7.0, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.7.0 is a local build until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -79,6 +79,14 @@
   the Tessera latest falls back to the releases atom feed when the
   API refuses (the 0.6.0 device failure above). Both fallback paths
   exercised from the build VM with the primary sources forced dead.
+- **v0.7.0 (VM-verified, device check pending):** Imbue elements
+  land where apropos — the Ask box becomes a **Conversation**
+  thread rendered from the memory log (MUSE panel shape; each ask
+  still one completion, labelled on the group), an **Expand**
+  toggle for the window, **Memory search** over the records and
+  the serve log (Everything Search at harness scale), and the
+  **hex mark** in the header, gold only when serving. File
+  explorer and spiral menu deliberately stay with Imbue proper.
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -231,6 +239,32 @@ wrapper around that act:
 - Updating does not disturb a running server: the loaded process
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
+
+## Imbue elements, incorporated where apropos
+
+This panel is a bridge surface, not Imbue itself — but the
+founder's Imbue panel grammar starts landing here in v0.7.0, each
+element at harness scale and honestly labelled:
+
+- **MUSE panel → the Conversation group.** The single-shot Ask box
+  is now a thread: exchanges render from the memory log (probe
+  `convoTail`), so the conversation survives the panel. The seam
+  is printed on the group: each ask is still one completion and
+  the model does not see the thread.
+- **MUSE full-screen lesson → Expand.** Imbue's standing note that
+  a conversation window must be full-screen-able becomes a header
+  Expand toggle (560×620 ↔ 900×900) on the same content.
+- **Everything Search → Memory search.** One field over the two
+  texts this harness actually owns — the memory records and the
+  serve log tail — and the empty result says exactly that scope.
+- **LCARS-HEX grammar → the header hex mark.** A hexagon outline,
+  gold (#C9A227) only when the server is live, filled when serving
+  — the estate's rule that gold means live/active, telling the
+  same sentence as the bar widget's dot.
+
+Deliberately not ported: the file explorer and the spiral menu.
+They belong to Imbue proper (and its seat plugin); a single-engine
+harness panel growing a file manager would be scope, not homage.
 
 ## The Ask fix: no more silent nothings
 
@@ -490,9 +524,9 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 
 Versions 0.1.0–0.6.0 of this plugin are published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.6.1 (update-check fallback sources, after the check failed on
-the founder's box while passing from the build VM) is a local
-build until its push is approved. v0.5.0's update
+0.6.1 (update-check fallback sources) and 0.7.0 (Imbue elements:
+Conversation thread, Expand, Memory search, hex mark) are local
+builds until their push is approved. v0.5.0's update
 check was verified against the live endpoints from the build VM:
 plugin latest read 0.4.0 (the then-current push) and the newest
 Tessera release read 0.4.11, matching the founder's box. The plugin
