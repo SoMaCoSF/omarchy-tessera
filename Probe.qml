@@ -140,4 +140,14 @@ Item {
       parts.push(Number(gpuInfo.tempC) + "°C")
     return parts.join("  ·  ")
   }
+
+  // Dependency + companion views (probe deps / infomarchy blocks).
+  readonly property var depsInfo: status && status.deps ? status.deps : null
+  readonly property bool bunPresent: !!(depsInfo && depsInfo.bun)
+  readonly property bool cudaToolkit: !!(depsInfo && depsInfo.cudaToolkit)
+  readonly property var infomarchyInfo: status && status.infomarchy ? status.infomarchy : null
+  readonly property bool infomarchyInstalled: !!(infomarchyInfo && infomarchyInfo.installed)
+  readonly property bool infomarchyEnabled: !!(infomarchyInfo && infomarchyInfo.enabled)
+  readonly property string infomarchyVersion: infomarchyInfo && infomarchyInfo.version
+    ? String(infomarchyInfo.version) : ""
 }

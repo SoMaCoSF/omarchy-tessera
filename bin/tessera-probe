@@ -113,6 +113,60 @@ host="$(jq -n \
     diskFreeBytes: $diskFreeBytes,
     gpu: $gpu}')"
 
+# Dependency facts the panel acts on: bun (Infomarchy's collector runs
+# on it), and the CUDA toolkit / NVRTC library (Tessera compiles its
+# GPU kernels at load time; the NVIDIA driver alone is not enough —
+# learned on omen-02, 2026-11-29). Presence checks only, all local.
+bun_path="$(command -v bun || true)"
+cuda_toolkit=false
+nvrtc=false
+if [[ -n ${CUDA_HOME:-} && -d $CUDA_HOME ]]; then cuda_toolkit=true; fi
+if [[ -d /opt/cuda ]]; then cuda_toolkit=true; fi
+if ldconfig -p 2>/dev/null | grep -q 'libnvrtc\.so'; then
+  nvrtc=true; cuda_toolkit=true
+fi
+if [[ -e /opt/cuda/lib64/libnvrtc.so || -e /usr/lib/libnvrtc.so ]]; then
+  nvrtc=true; cuda_toolkit=true
+fi
+deps="$(jq -n \
+  --arg bunPath "$bun_path" \
+  --argjson cudaToolkit "$cuda_toolkit" \
+  --argjson nvrtc "$nvrtc" \
+  '{bun: (if $bunPath == "" then null else $bunPath end),
+    cudaToolkit: $cudaToolkit, nvrtc: $nvrtc}')"
+
+# Infomarchy (nixfred.infomarchy): installed = its plugin directory
+# exists; version from its own manifest; enabled per the shell's rule
+# for third-party non-bar plugins — the id appears in shell.json
+# plugins[] and not in disabledPlugins[]. Anything unreadable stays
+# an honest false/null.
+info_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/nixfred.infomarchy"
+info_installed=false
+info_version=""
+info_enabled=false
+if [[ -d $info_dir ]]; then
+  info_installed=true
+  if [[ -f $info_dir/manifest.json ]]; then
+    info_version="$(jq -r '.version // ""' "$info_dir/manifest.json" 2>/dev/null || echo '')"
+  fi
+  shell_json="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json"
+  if [[ -f $shell_json ]]; then
+    info_enabled="$(jq -r '
+      def entryId: if type == "string" then . else (.id // "") end;
+      (([.plugins[]? | entryId] | index("nixfred.infomarchy")) != null)
+      and ((.disabledPlugins // []) | index("nixfred.infomarchy") == null)
+    ' "$shell_json" 2>/dev/null || echo false)"
+    [[ $info_enabled == true ]] || info_enabled=false
+  fi
+fi
+infomarchy="$(jq -n \
+  --argjson installed "$info_installed" \
+  --arg version "$info_version" \
+  --argjson enabled "$info_enabled" \
+  '{installed: $installed,
+    version: (if $version == "" then null else $version end),
+    enabled: $enabled}')"
+
 jq -n \
   --arg binary "$bin" \
   --arg version "$version" \
@@ -124,6 +178,8 @@ jq -n \
   --argjson pidAlive "$pid_alive" \
   --argjson size "$size" \
   --argjson host "$host" \
+  --argjson deps "$deps" \
+  --argjson infomarchy "$infomarchy" \
   '{binary: (if $binary == "" then null else $binary end),
     version: (if $version == "" then null else $version end),
     server: {up: $up, port: $port, models: $models,
@@ -131,4 +187,6 @@ jq -n \
              pid: (if $pid == "" then null else ($pid | tonumber? // null) end),
              pidAlive: $pidAlive},
     size: $size,
-    host: $host}'
+    host: $host,
+    deps: $deps,
+    infomarchy: $infomarchy}'

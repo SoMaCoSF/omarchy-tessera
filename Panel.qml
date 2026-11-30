@@ -47,6 +47,13 @@ Item {
   readonly property string servePath: pluginDir + "bin/tessera-serve"
   readonly property string askPath: pluginDir + "bin/tessera-ask"
   readonly property string installPath: pluginDir + "bin/tessera-install"
+  readonly property string depsPath: pluginDir + "bin/tessera-deps"
+  readonly property string infomarchyInstallPath: pluginDir + "bin/infomarchy-install"
+
+  // Backend for the next Start: "auto" | "gpu" | "cpu". Passed to
+  // tessera-serve, which maps cpu -> TESSERA_BACKEND=host (Tessera's
+  // own settings knob). GPU and auto are the same path today.
+  property string backend: "auto"
 
   function open(payloadJson) {
     if (payloadJson) {
@@ -117,9 +124,59 @@ Item {
     }
   }
 
+  Process {
+    id: depsProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.notice = String(text || "").trim()
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: infomarchyInstallProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.notice = String(text || "").trim()
+        probe.refresh()
+      }
+    }
+  }
+
+  function installCuda() {
+    if (depsProcess.running) return
+    root.notice = "opening a terminal for the CUDA toolkit install…"
+    depsProcess.command = [depsPath, "cuda"]
+    depsProcess.running = true
+  }
+
+  function installBun() {
+    if (depsProcess.running) return
+    root.notice = "opening a terminal for the bun install…"
+    depsProcess.command = [depsPath, "bun"]
+    depsProcess.running = true
+  }
+
+  function installInfomarchy() {
+    if (infomarchyInstallProcess.running) return
+    root.notice = "installing Infomarchy — cloning the plugin…"
+    infomarchyInstallProcess.command = [infomarchyInstallPath]
+    infomarchyInstallProcess.running = true
+  }
+
+  function openInfomarchy() {
+    Quickshell.execDetached(["omarchy-shell", "shell", "toggle",
+      "nixfred.infomarchy", "{}"])
+  }
+
   function startServer() {
     if (lifecycleProcess.running) return
-    lifecycleProcess.command = [servePath, "start", root.recipe]
+    lifecycleProcess.command = [servePath, "start", root.recipe, root.backend]
     lifecycleProcess.running = true
   }
 
@@ -261,19 +318,6 @@ Item {
             wrapMode: Text.Wrap
           }
 
-          Text {
-            Layout.fillWidth: true
-            visible: !!probe.status && !!probe.status.size
-            text: {
-              if (!probe.status || !probe.status.size) return ""
-              return "size report for " + root.recipe + ": "
-                + JSON.stringify(probe.status.size)
-            }
-            color: Qt.darker(Color.foreground, 1.5)
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-          }
-
           RowLayout {
             Layout.fillWidth: true
             spacing: Style.space(8)
@@ -304,6 +348,46 @@ Item {
             Button {
               text: "Refresh"
               onClicked: probe.refresh()
+            }
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+
+            Text {
+              text: "Backend:"
+              color: Color.foreground
+              font.pixelSize: Style.font.body
+            }
+
+            Button {
+              text: "Auto"
+              checkable: true
+              checked: root.backend === "auto"
+              onClicked: root.backend = "auto"
+            }
+
+            Button {
+              text: "GPU"
+              checkable: true
+              checked: root.backend === "gpu"
+              onClicked: root.backend = "gpu"
+            }
+
+            Button {
+              text: "CPU"
+              checkable: true
+              checked: root.backend === "cpu"
+              onClicked: root.backend = "cpu"
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: "Applies on the next Start. CPU needs no CUDA toolkit; GPU serving does (NVRTC)."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
             }
           }
 
@@ -377,6 +461,127 @@ Item {
             color: probe.sizeInfo && probe.sizeInfo.fits === false
               ? Color.urgent : Color.accent
             font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+          RowLayout {
+            Layout.fillWidth: true
+            visible: probe.gpuInfo !== null && !probe.cudaToolkit
+            spacing: Style.space(8)
+
+            Text {
+              Layout.fillWidth: true
+              text: "CUDA toolkit: not found — GPU serving needs it (Tessera compiles kernels via NVRTC at load). CPU backend works without it."
+              color: Color.urgent
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
+
+            Button {
+              text: "Install CUDA toolkit"
+              enabled: !depsProcess.running
+              onClicked: root.installCuda()
+            }
+          }
+          Text {
+            Layout.fillWidth: true
+            visible: probe.gpuInfo !== null && probe.cudaToolkit
+            text: "CUDA toolkit: present (NVRTC found) — GPU serving is unblocked."
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+        }
+      }
+
+      GroupBox {
+        Layout.fillWidth: true
+        title: "Infomarchy"
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(8)
+
+          Text {
+            Layout.fillWidth: true
+            visible: !probe.infomarchyInstalled
+            text: "Infomarchy is the live desk for AI sessions and machine telemetry on this desktop (wallpaper desk + SUPER+D overlay). It is not installed."
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            visible: !probe.infomarchyInstalled
+            spacing: Style.space(8)
+
+            Button {
+              text: infomarchyInstallProcess.running ? "Installing…" : "Install Infomarchy"
+              enabled: !infomarchyInstallProcess.running
+              onClicked: root.installInfomarchy()
+            }
+
+            Button {
+              text: "Install bun"
+              visible: !probe.bunPresent
+              enabled: !depsProcess.running
+              onClicked: root.installBun()
+            }
+
+            Text {
+              Layout.fillWidth: true
+              visible: !probe.bunPresent
+              text: "Its collector runs on bun, which is also missing — install bun too, or the desk stays empty."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.infomarchyInstalled
+            text: "Infomarchy " + (probe.infomarchyVersion !== "" ? probe.infomarchyVersion : "")
+              + " installed" + (probe.infomarchyEnabled ? ", enabled." : " (not enabled in shell.json).")
+              + (probe.bunPresent ? "" : " bun is missing, so its collector cannot run — install bun below.")
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            visible: probe.infomarchyInstalled
+            spacing: Style.space(8)
+
+            Button {
+              text: "Open the desk"
+              onClicked: root.openInfomarchy()
+            }
+
+            Button {
+              text: "Install bun"
+              visible: !probe.bunPresent
+              enabled: !depsProcess.running
+              onClicked: root.installBun()
+            }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.infomarchyInstalled
+            text: "Honest seam: Infomarchy 1.5.2 has no third-party provider slot — its providers (Claude, Codex, Ollama, …) are fixed in its collector, so Tessera does not appear on the desk yet. A small upstream contribution adding a Tessera provider is drafted in this plugin's repo (docs/upstream-infomarchy-pr.md); sending it is the founder's call."
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: root.notice !== "" && probe.state !== "missing"
+            text: root.notice
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
           }
         }

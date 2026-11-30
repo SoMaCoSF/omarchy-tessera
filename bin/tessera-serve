@@ -14,7 +14,18 @@
 # is how the probe finds the server again. Loopback only: this plugin
 # never exposes the server on the network.
 #
-# Usage: tessera-serve start [recipe] | stop | status
+# The optional backend argument maps to Tessera's own settings knob
+# (frontend/settings at the pin: TESSERA_BACKEND=host|cpu forces the
+# CPU backend; unset picks the GPU when one is usable):
+#   auto -> leave TESSERA_BACKEND unset (Tessera decides)
+#   gpu  -> leave it unset too (today's Tessera has no force-GPU
+#           value; auto IS the GPU path when a GPU is usable)
+#   cpu  -> export TESSERA_BACKEND=host for the server process
+# CPU exists because the GPU path needs the CUDA toolkit's NVRTC at
+# load time; a box with only the NVIDIA driver cannot load a model
+# until the toolkit lands (omen-02, 2026-11-29).
+#
+# Usage: tessera-serve start [recipe] [backend] | stop | status
 
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
 port_file="$state_dir/port"
@@ -41,6 +52,7 @@ alive_pid() {
 case "${1:-}" in
   start)
     recipe="${2:-qwen3-0.6b}"
+    backend="${3:-auto}"
     if p="$(alive_pid)"; then
       say "server already running (pid $p)"
       exit 0
@@ -51,11 +63,14 @@ case "${1:-}" in
     fi
     mkdir -p "$state_dir"
     rm -f "$port_file"
+    if [[ $backend == "cpu" ]]; then
+      export TESSERA_BACKEND=host
+    fi
     setsid nohup tesserax --recipe "$recipe" serve \
       --host 127.0.0.1 --port 0 --port-file "$port_file" \
       >> "$log_file" 2>&1 &
     echo $! > "$pid_file"
-    say "starting tessera server, recipe $recipe (pid $!, log $log_file)"
+    say "starting tessera server, recipe $recipe, backend $backend (pid $!, log $log_file)"
     ;;
   stop)
     if p="$(alive_pid)"; then
@@ -79,7 +94,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "usage: tessera-serve start [recipe] | stop | status" >&2
+    echo "usage: tessera-serve start [recipe] [backend] | stop | status" >&2
     exit 2
     ;;
 esac

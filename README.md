@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.3.0, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.3.0 is a local build until pushed). Honest state, in the open:
+**v0.4.0, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.4.0 is a local build until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -44,6 +44,14 @@
   toolkit (Tessera compiles kernels via NVRTC at load; the driver
   alone is not enough), so the run used Tessera's CPU backend
   (`TESSERA_BACKEND=host`: 484 of 484 compiled, ready in 2.5 s).
+- **v0.4.0 (VM-verified, device check pending):** a **Backend**
+  control in the panel (Auto / GPU / CPU for the next Start), a
+  **CUDA toolkit** row with a terminal-mediated install offer
+  (`bin/tessera-deps`), and an **Infomarchy** group — detect,
+  install, and open the companion desk plugin, with bun offered when
+  its collector needs it. Infomarchy has no third-party provider
+  slot, so Tessera cannot appear on its desk yet; a tested upstream
+  contribution adding one is drafted in `docs/`.
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -90,9 +98,11 @@ Three kinds in one manifest (`somacomarchy.tessera`):
   re-probes.
 - **panel** (`Panel.qml`) — the working surface: server state, bound
   port, loaded models from `GET /v1/models`, the `tesserax size`
-  memory report for the configured recipe, recipe picker + Start/Stop,
-  a **Machine** group (system check, below), and an **Ask** box that
-  sends one prompt to the loaded model over
+  memory report for the configured recipe, recipe picker + Start/Stop
+  with a **Backend** control (Auto / GPU / CPU for the next Start), a
+  **Machine** group (system check + dependency offers, below), an
+  **Infomarchy** group (companion desk, below), and an **Ask** box
+  that sends one prompt to the loaded model over
   `POST /v1/chat/completions` and shows the reply. When `tesserax` is
   missing, the panel offers **Install**; when it is present, **Update**
   — both run `bin/tessera-install` (see below). The panel owns its
@@ -110,6 +120,8 @@ flowchart LR
   PNL --> SV[bin/tessera-serve]
   PNL --> ASK[bin/tessera-ask]
   PNL --> INS[bin/tessera-install]
+  PNL --> DEP[bin/tessera-deps]
+  PNL --> IIN[bin/infomarchy-install]
   INS -->|"curl installer (install = update)"| DL[tessera.kindlingai.dev/install]
   PR -->|"--version / size"| TX[tesserax binary]
   PR -->|"GET /health /version /v1/models"| API[tessera serve HTTP :port]
@@ -193,6 +205,52 @@ wrapper around that act:
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
 
+## Backend: GPU needs the CUDA toolkit; CPU always works
+
+Tessera picks its backend itself (GPU when usable, else host), and
+its settings accept `TESSERA_BACKEND=host` to force the CPU backend —
+read from the pinned source (`frontend/settings`). The panel's
+Backend control passes the choice to `bin/tessera-serve`, which
+exports the variable for the server process when CPU is picked. This
+exists because the GPU path compiles kernels via NVRTC at load time:
+a box with the NVIDIA driver but no CUDA toolkit cannot load a model
+on the GPU (learned on omen-02, 2026-11-29 — the server bound and
+listened, then the load failed with `no NVRTC`). The Machine group
+therefore also reports toolkit presence and offers **Install CUDA
+toolkit**: `bin/tessera-deps cuda` opens the system terminal running
+`sudo pacman -S cuda` — a system package install needs a sudo prompt,
+and a detached panel process has none, so the operator watches the
+whole transaction in a terminal. Nothing is installed silently.
+
+## Infomarchy: the companion desk
+
+Infomarchy (`nixfred.infomarchy`, MIT, Fred Nix & Larry) is the live
+wallpaper desk + overlay for AI sessions and machine telemetry on
+Omarchy. The panel's Infomarchy group reads its state from the probe
+(installed = plugin directory present, version from its manifest,
+enabled per shell.json) and offers:
+
+- **Install Infomarchy** (`bin/infomarchy-install`: a guarded
+  wrapper over `omarchy plugin add https://github.com/nixfred/infomarchy
+  --enable`) when it is missing;
+- **Install bun** (`bin/tessera-deps bun`, same terminal pattern as
+  the CUDA install) when bun is missing — Infomarchy's collector
+  runs on bun, and without it the desk installs but stays empty;
+- **Open the desk** (the shell's own toggle IPC) when installed.
+
+The honest limit, printed in the panel itself: Infomarchy 1.5.2 has
+**no third-party provider slot** — its providers (Claude, Codex,
+Ollama, …) are a fixed set compiled into its collector — so Tessera
+does not appear on the desk yet. The real wire is an upstream
+contribution: `docs/upstream-infomarchy-pr.md` drafts it (a
+`tesseraState()` in their collector mirroring `ollamaState()`,
+verified with their own bun:test suite and a live collector run),
+with the patch beside it. Sending it is the founder's call. The one
+file contract Infomarchy does read (a remote-agent roster) was
+considered and rejected for this: it describes remote agent fleets,
+and a local model server is not one — bending it would put
+wrong-shaped data on the desk.
+
 ## Machine check
 
 The panel's **Machine** group answers "will this model fit here,
@@ -236,6 +294,22 @@ Proven on the build VM (no Omarchy shell exists here):
   path (stub exit 22, caught via pipefail) each produced the designed
   one-line verdict. The real installer download has never run through
   the panel here.
+- v0.4.0's scripts were exercised against stubs the same way:
+  `bin/infomarchy-install` (fresh install + already-installed verdict
+  against a stub `omarchy` CLI), `bin/tessera-deps cuda` (opens the
+  terminal with the pacman command, captured by a stub
+  `xdg-terminal-exec`; the already-present and no-terminal paths are
+  the same helper), and the probe's new `deps` / `infomarchy` blocks
+  against a fabricated config tree (installed + version read back,
+  enabled computed from shell.json). The Backend control's plumbing
+  is `bin/tessera-serve`'s third argument, unit-visible in its usage
+  line; the env propagation was read from Tessera's settings source.
+- The Infomarchy contribution draft (docs/) was exercised in
+  Infomarchy's own tree: their `bun test collector.test.ts` passes
+  with the new provider tests (227 pass; the one failure —
+  fsmonitor — fails identically on their unmodified tree here), and
+  a live collector run against a stub Tessera server produced
+  `ai.providers.tessera` populated in the framed snapshot.
 - The probe's host block was exercised both ways: on this VM (no
   `nvidia-smi`) it reports `gpu: null` beside real CPU/disk readings;
   against a stub `nvidia-smi` it parses name/driver/VRAM (MiB →
@@ -281,17 +355,24 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
    above is the stronger evidence, but the verb has never run).
 2. A GPU-backed run (install the CUDA toolkit on the box so the
    NVRTC path opens), and the first Ask reply read by the founder.
-3. Own-service lookup: the host contract lets a plugin control its
+3. v0.4.0's panel additions on device: the Backend control starting
+   a CPU run from the panel itself (tonight's CPU run was started
+   from a terminal), the CUDA row + terminal install flow, and the
+   Infomarchy group's states against the real shell (the founder's
+   box already has Infomarchy installed, so the installed branch is
+   the one that will render).
+4. Own-service lookup: the host contract lets a plugin control its
    own service, but the exact third-party QML accessor is unproven —
    the widget and panel therefore run their own probe instead of
    depending on it. If the accessor proves out, the duplicate probes
    collapse into the service.
-4. Update through the panel against a real newer release (the stub
+5. Update through the panel against a real newer release (the stub
    proved the flow; a real version bump has not happened yet).
 
-Versions 0.1.0–0.2.1 of this plugin are published at
+Versions 0.1.0–0.3.0 of this plugin are published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.3.0 (machine check) is a local build until its push is approved.
+0.4.0 (backend control, dependency offers, Infomarchy group) is a
+local build until its push is approved.
 
 ## License
 

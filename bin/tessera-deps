@@ -1,0 +1,68 @@
+#!/bin/bash
+
+# somacomarchy.tessera dependency installs: the two system packages
+# the wider setup needs, offered honestly from the panel.
+#
+#   tessera-deps cuda   The CUDA toolkit. Tessera compiles its GPU
+#                       kernels at load time via NVRTC; the NVIDIA
+#                       driver alone is not enough (learned on
+#                       omen-02, 2026-11-29).
+#   tessera-deps bun    bun, the runtime Infomarchy's collector
+#                       runs on. Without it the desk installs but
+#                       stays empty.
+#
+# Both are system packages installed with pacman, and pacman needs
+# sudo, and a detached panel process has no terminal to prompt in.
+# So this script opens the system terminal with the pacman command
+# ready to run: the operator sees the password prompt and the whole
+# transaction, and nothing is installed silently. If no terminal can
+# be opened, the one-line verdict IS the command to run by hand.
+# Already-present packages are reported, not reinstalled.
+#
+# Usage: tessera-deps cuda|bun
+
+say() {
+  echo "tessera-deps: $1" | systemd-cat -t tessera-deps 2>/dev/null || true
+  echo "tessera-deps: $1"
+}
+
+# open_terminal_install <label> <command>
+open_terminal_install() {
+  local label="$1" cmd="$2"
+  if command -v xdg-terminal-exec >/dev/null 2>&1; then
+    xdg-terminal-exec -- bash -lc "$cmd; echo; echo '$label finished — you can close this terminal.'; exec bash" >/dev/null 2>&1 &
+    say "opened a terminal running: $cmd — complete the sudo prompt there"
+  elif [[ -n ${TERMINAL:-} ]] && command -v "$TERMINAL" >/dev/null 2>&1; then
+    "$TERMINAL" -e bash -lc "$cmd; exec bash" >/dev/null 2>&1 &
+    say "opened $TERMINAL running: $cmd — complete the sudo prompt there"
+  else
+    say "no terminal could be opened — run by hand: $cmd"
+  fi
+}
+
+do_cuda() {
+  if [[ -d /opt/cuda ]] || ldconfig -p 2>/dev/null | grep -q 'libnvrtc\.so'; then
+    say "CUDA toolkit already present (NVRTC found) — nothing to install"
+    exit 0
+  fi
+  open_terminal_install "CUDA toolkit install" "sudo pacman -S cuda"
+  exit 0
+}
+
+do_bun() {
+  if command -v bun >/dev/null 2>&1; then
+    say "bun already installed: $(bun --version 2>/dev/null | head -n 1) — nothing to do"
+    exit 0
+  fi
+  open_terminal_install "bun install" "sudo pacman -S bun"
+  exit 0
+}
+
+case "${1:-}" in
+  cuda) do_cuda ;;
+  bun) do_bun ;;
+  *)
+    echo "usage: tessera-deps cuda|bun" >&2
+    exit 2
+    ;;
+esac

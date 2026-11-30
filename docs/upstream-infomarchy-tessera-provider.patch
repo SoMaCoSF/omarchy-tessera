@@ -1,0 +1,121 @@
+From 809a2c2131c3dd2407a969e5df5d678b6041c82c Mon Sep 17 00:00:00 2001
+From: SomacoSF <sstave@proton.me>
+Date: Sun, 29 Nov 2026 18:15:28 -0700
+Subject: [PATCH] draft: tessera provider for the collector (data layer,
+ tested)
+
+---
+ collector.test.ts | 20 ++++++++++++++++++++
+ collector.ts      | 42 +++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 59 insertions(+), 3 deletions(-)
+
+diff --git a/collector.test.ts b/collector.test.ts
+index b1a41c7..a349e9d 100644
+--- a/collector.test.ts
++++ b/collector.test.ts
+@@ -1,4 +1,5 @@
+ import { sessionTitleTopic, projectNameSegment } from "./collector.ts";
++import { parseTesseraModels, parseTesseraPort } from "./collector.ts";
+ import { redactCredentials, redactCredentialsFull } from "./collector.ts";
+ import { repoRootFromFs, commitCacheEntry } from "./collector.ts";
+ import { statusHeadOid, parseGitStatus } from "./ai-ops.ts";
+@@ -3078,3 +3079,22 @@ describe("Muse token usage", () => {
+     expect(Object.keys(u.todayTokensByModel)).toEqual(["muse"]);
+   });
+ });
++
++describe("tessera provider parsing", () => {
++  test("port file wins, garbage falls back to Tessera's default 8080", () => {
++    expect(parseTesseraPort("33133\n")).toBe(33133);
++    expect(parseTesseraPort("")).toBe(8080);
++    expect(parseTesseraPort(null)).toBe(8080);
++    expect(parseTesseraPort("not-a-port")).toBe(8080);
++    expect(parseTesseraPort("99999")).toBe(8080);
++    expect(parseTesseraPort("0")).toBe(8080);
++  });
++  test("OpenAI-shaped model list becomes name rows", () => {
++    expect(parseTesseraModels({ data: [{ id: "qwen3-0.6b" }] })).toEqual([{ name: "qwen3-0.6b" }]);
++    expect(parseTesseraModels({ data: [{ id: "a" }, { id: "b" }, { noId: true }, null] }))
++      .toEqual([{ name: "a" }, { name: "b" }]);
++    expect(parseTesseraModels(null)).toEqual([]);
++    expect(parseTesseraModels({})).toEqual([]);
++    expect(parseTesseraModels({ data: "nope" })).toEqual([]);
++  });
++});
+diff --git a/collector.ts b/collector.ts
+index b931689..1bfe696 100644
+--- a/collector.ts
++++ b/collector.ts
+@@ -3294,6 +3294,41 @@ async function ollamaState() {
+     modelCount: models.length,
+   };
+ }
++// ---------------------------------------------------------------- tessera
++// Tessera (github.com/kindlingai/tessera) serves an OpenAI-shaped API on
++// loopback. A server started by the somacomarchy.tessera plugin writes
++// its bound port to $XDG_STATE_HOME/omarchy/tessera/port; a server
++// started by hand uses Tessera's default port 8080. Read-only, same
++// posture as ollamaState(): two small GETs, degrade to absent.
++export function parseTesseraPort(text: string | null): number {
++  const n = Number(String(text || "").trim());
++  return Number.isInteger(n) && n > 0 && n <= 65535 ? n : 8080;
++}
++export function parseTesseraModels(value: any): { name: string }[] {
++  const rows = Array.isArray(value?.data) ? value.data.slice(0, MAX_MODELS) : [];
++  return rows
++    .filter((model: any) => model && typeof model === "object")
++    .map((model: any) => ({ name: uiString(model.id, 256) }))
++    .filter((model: any) => !!model.name);
++}
++async function tesseraState() {
++  const portFile = join(XDG_STATE, "omarchy", "tessera", "port");
++  const port = parseTesseraPort(readRegularFileLimited(portFile, 64));
++  const base = `http://127.0.0.1:${port}`;
++  const health = await fetchJson(base + "/health");
++  const modelsJson = await fetchJson(base + "/v1/models");
++  if (!health && !modelsJson) return { present: false, up: false };
++  const models = parseTesseraModels(modelsJson);
++  // Tessera serves one recipe at a time: what /v1/models lists is what
++  // is loaded, so loaded mirrors models (the ollama card reads the
++  // same shape).
++  return {
++    present: true, up: true, port,
++    loaded: models,
++    models,
++    modelCount: models.length,
++  };
++}
+ async function containerState() {
+   if (process.env.INFOMARCHY_SKIP_CONTAINERS === "1")
+     return { present: false, engine: null, items: [], up: 0, total: 0 };
+@@ -4454,6 +4489,7 @@ function demoSnapshot(stamp = Date.now()) {
+         grok: { present: true, sessions: 9 },
+         grokBot: { present: true, sessions: 4, unread: 1, awaiting: 0, bots: [] },
+         opencode: { present: true, prompts: 214, sessions: 12 },
++        tessera: { present: true, up: true, port: 33133, loaded: [{ name: "qwen3-0.6b" }], models: [{ name: "qwen3-0.6b" }], modelCount: 1 },
+         ollama: { present: true, up: true, loaded: [{ name: "qwen3:8b", vram: 6_442_450_944 }], models: [
+           { name: "qwen3:8b", size: 5_200_000_000, parameterSize: "8.2B", quantization: "Q4_K_M" },
+           { name: "gemma3:4b", size: 3_300_000_000, parameterSize: "4.3B", quantization: "Q4_K_M" },
+@@ -4485,8 +4521,8 @@ async function runCollector() {
+     return;
+   }
+   const pids = scanProcs();
+-  const [cpuS, memS, diskS, netS, pingS, gpuS, sessions, ollama, externalIpS, github, gitea, containers, fleet, hermesUsage, hermesHosts] = await Promise.all([
+-    Promise.resolve(cpu()), Promise.resolve(mem()), disk(), net(), ping(), gpu(), liveSessions(pids), ollamaState(), externalIp(), githubActivity(), giteaActivity(), containerState(), fleetActivity(), hermesUsageActivity(), hermesHostsActivity(),
++  const [cpuS, memS, diskS, netS, pingS, gpuS, sessions, ollama, tessera, externalIpS, github, gitea, containers, fleet, hermesUsage, hermesHosts] = await Promise.all([
++    Promise.resolve(cpu()), Promise.resolve(mem()), disk(), net(), ping(), gpu(), liveSessions(pids), ollamaState(), tesseraState(), externalIp(), githubActivity(), giteaActivity(), containerState(), fleetActivity(), hermesUsageActivity(), hermesHostsActivity(),
+     grokBillingAllowed() ? refreshGrokBilling() : undefined,
+     claudeRefreshAllowed() ? refreshClaudeAuthIfNeeded() : undefined,
+   ]);
+@@ -4529,7 +4565,7 @@ async function runCollector() {
+       attention: sessions.filter((s: any) => s.attention),
+       events: notificationState.events,
+       collisions: repoCollisions(sessions),
+-      counts, providers: { claude, codex, grok, grokBot, opencode, pi, omp, muse, hermes, kimi, cursor, ollama }, usage,
++      counts, providers: { claude, codex, grok, grokBot, opencode, pi, omp, muse, hermes, kimi, cursor, ollama, tessera }, usage,
+       usageDays: heatDays.map(localDayKey),
+       heatmap: { start: start7, days: heatDays, cells: heat.map(c => [c.n, c.p]) },
+       github, gitea,
+-- 
+2.43.0
+

@@ -1,0 +1,69 @@
+#!/bin/bash
+
+# somacomarchy.tessera companion install: add the Infomarchy plugin.
+#
+# Infomarchy (nixfred.infomarchy, MIT, Fred Nix & Larry) is the desk
+# this panel's Infomarchy group points at: a live wallpaper/overlay
+# desk for AI sessions and machine telemetry. Installing it is a
+# public shell act — `omarchy plugin add <repo> --enable` — and this
+# script is the plugin's one wrapper around it, with the same honesty
+# contract as tessera-install: one summary line on stdout (the panel
+# shows it), full output in a log, the outcome journaled, one run at
+# a time, and never a shell failure (every path exits 0 but usage).
+#
+# Note: Infomarchy's collector runs on bun. If bun is missing the
+# plugin still installs, but its desk stays empty — the panel offers
+# the bun install separately (bin/tessera-deps bun).
+#
+# Usage: infomarchy-install
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+log_file="$state_dir/infomarchy-install.log"
+run_pid_file="$state_dir/infomarchy-install.pid"
+repo_url="https://github.com/nixfred/infomarchy"
+plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/nixfred.infomarchy"
+
+say() {
+  echo "infomarchy-install: $1" | systemd-cat -t infomarchy-install 2>/dev/null || true
+  echo "infomarchy-install: $1"
+}
+
+# One run at a time.
+if [[ -f $run_pid_file ]]; then
+  read -r old_pid < "$run_pid_file" || old_pid=""
+  if [[ -n $old_pid ]] && kill -0 "$old_pid" 2>/dev/null; then
+    say "an Infomarchy install is already running (pid $old_pid) — nothing started"
+    exit 0
+  fi
+fi
+
+if [[ -d $plugin_dir ]]; then
+  ver="$(jq -r '.version // ""' "$plugin_dir/manifest.json" 2>/dev/null || echo '')"
+  say "already installed: infomarchy ${ver:-unknown version} — nothing to do"
+  exit 0
+fi
+
+if ! command -v omarchy >/dev/null 2>&1; then
+  say "omarchy CLI not on PATH — install by hand: omarchy plugin add $repo_url --enable"
+  exit 0
+fi
+
+mkdir -p "$state_dir"
+echo $$ > "$run_pid_file"
+trap 'rm -f "$run_pid_file"' EXIT
+
+say "installing infomarchy via omarchy plugin add — log: $log_file"
+{
+  echo "=== infomarchy-install $(date -Is) ==="
+} >> "$log_file"
+
+if timeout 300 omarchy plugin add "$repo_url" --enable --yes >> "$log_file" 2>&1 \
+   && [[ -d $plugin_dir ]]; then
+  ver="$(jq -r '.version // ""' "$plugin_dir/manifest.json" 2>/dev/null || echo '')"
+  say "installed: infomarchy ${ver:-} — open the desk from this panel"
+else
+  rc=$?
+  say "install failed or timed out (exit $rc) — see $log_file"
+fi
+
+exit 0
