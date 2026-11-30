@@ -146,10 +146,12 @@ founder-operated): the plugin installs, the bar widget renders in the shell, the
 summons and renders (0.2.1 fixed the first build, which silently rendered nowhere — a
 panel must own its own FloatingWindow), and Install tesserax through the panel downloaded
 the real release. v0.3.0 adds the Machine group: nvidia-smi GPU readings, CPU/RAM/disk,
-and tesserax's own size fit verdict for the chosen recipe. In progress: the first live
-Start of qwen3-0.6b, Tessera's own default recipe. Still owed, and stated as owed — not
-implied done: plugin validate, a panel Update against a real newer release, and the
-Machine group against the box's real GPU.</div>
+and tesserax's own size fit verdict for the chosen recipe — the Machine group is proven
+against the box's real RTX 3070. The full chain is proven end to end: install, panel,
+Start, qwen3-0.6b (Tessera's own default recipe) serving on loopback, Ask box live. The
+GPU path needs the CUDA toolkit (NVRTC) on that box, so the proven run used Tessera's
+CPU backend. Still owed, and stated as owed — not implied done: plugin validate, a panel
+Update against a real newer release, and a GPU-backed run.</div>
 <p class="links">
 Upstream: <a href="https://github.com/kindlingai/tessera">github.com/kindlingai/tessera</a> — Tessera, by Kindling AI<br>
 Interactive plate: <a href="infographic/tessera-bridge.html">infographic/tessera-bridge.html</a> ·

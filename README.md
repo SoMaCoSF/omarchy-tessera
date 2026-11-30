@@ -37,12 +37,17 @@
   release and flipped the panel to the installed state. v0.3.0 adds
   the **Machine** group (nvidia-smi GPU, CPU/RAM/disk, tesserax's
   own fit verdict), proven against a stub `nvidia-smi` on the VM.
-- **IN PROGRESS on omen-02:** the first live Start of the default
-  recipe (qwen3-0.6b — Tessera's own default). The Ask round-trip
-  verdict lands here when the founder reports it.
+- **Live run PROVEN on omen-02 (2026-11-29):** qwen3-0.6b serving
+  on loopback through the plugin's own serve script, the panel
+  reporting `serving`, the loaded model listed, and the Ask box
+  live. The GPU path is blocked on that box by a missing CUDA
+  toolkit (Tessera compiles kernels via NVRTC at load; the driver
+  alone is not enough), so the run used Tessera's CPU backend
+  (`TESSERA_BACKEND=host`: 484 of 484 compiled, ready in 2.5 s).
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
-  through the panel against a real newer release, and the Machine
-  group against the box's real GPU. Nothing below upgrades that.
+  through the panel against a real newer release, and a GPU-backed
+  run (needs the CUDA toolkit on the box). Nothing below upgrades
+  that.
 - **No Tessera code is copied.** The plugin invokes the external
   `tesserax` binary and its documented local API. Tessera is MIT,
   © 2026 Matt Mastracci — full attribution in [`NOTICE`](NOTICE).
@@ -260,14 +265,22 @@ Proven on device (omen-02, founder-operated, 2026-11-29):
   `omarchy plugin update` diff flow did not complete on the box;
   remove + reinstall carried 0.2.1 in. Recorded as observed.)
 
+- A full live run: the founder started qwen3-0.6b through
+  `bin/tessera-serve` on omen-02 (2026-11-29) and the panel
+  reported `serving on 127.0.0.1` with the model listed and the Ask
+  box live. The GPU path failed first with `no NVRTC` — Tessera
+  compiles its CUDA kernels at load time and needs the CUDA
+  toolkit, not just the driver — so the proven run used Tessera's
+  own CPU backend (`TESSERA_BACKEND=host`, a settings knob read
+  from its source): 484 of 484 compiled, ready in 2.5 s. The
+  Machine group read the box's real RTX 3070 Laptop GPU throughout.
+
 UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 
 1. `omarchy plugin validate` (the verb itself; install acceptance
    above is the stronger evidence, but the verb has never run).
-2. A full live run: Start the default recipe, first token in the Ask
-   box, the `size` report and the Machine group against the live
-   binary and the box's real GPU. The founder's first Start ran
-   2026-11-29; its verdict lands here when reported.
+2. A GPU-backed run (install the CUDA toolkit on the box so the
+   NVRTC path opens), and the first Ask reply read by the founder.
 3. Own-service lookup: the host contract lets a plugin control its
    own service, but the exact third-party QML accessor is unproven —
    the widget and panel therefore run their own probe instead of
