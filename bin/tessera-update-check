@@ -1,0 +1,70 @@
+#!/bin/bash
+
+# somacomarchy.tessera update check: is there a newer plugin, and a
+# newer tesserax, than what is running? Read-only — two small HTTPS
+# GETs, no git writes, no installs. Prints one JSON object; every
+# failure degrades to nulls with checked:false, never a crash.
+#
+#   plugin.current   this plugin's manifest version (local file)
+#   plugin.latest    manifest version on the showcase repo's master
+#   tessera.current  version token from `tesserax --version`
+#   tessera.latest   tag of the newest kindlingai/tessera release
+#
+# updateAvailable is a plain string inequality of the two versions;
+# when either side is unknown it stays false and the panel says the
+# check itself failed, which is a different sentence from "current".
+#
+# Usage: tessera-update-check
+
+plugin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+plugin_manifest="$plugin_dir/manifest.json"
+plugin_repo_raw="https://raw.githubusercontent.com/SoMaCoSF/omarchy-tessera/master/manifest.json"
+tessera_releases="https://api.github.com/repos/kindlingai/tessera/releases/latest"
+
+plugin_current=""
+if [[ -f $plugin_manifest ]]; then
+  plugin_current="$(jq -r '.version // ""' "$plugin_manifest" 2>/dev/null || echo '')"
+fi
+
+plugin_latest=""
+if command -v curl >/dev/null 2>&1; then
+  plugin_latest="$(curl -fsSL --max-time 10 "$plugin_repo_raw" 2>/dev/null \
+    | jq -r '.version // ""' 2>/dev/null || echo '')"
+fi
+
+tessera_current=""
+tessera_bin="$(command -v tesserax || true)"
+if [[ -n $tessera_bin ]]; then
+  tessera_current="$(timeout 5 "$tessera_bin" --version 2>/dev/null | head -n 1 \
+    | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+fi
+
+tessera_latest=""
+if command -v curl >/dev/null 2>&1; then
+  tessera_latest="$(curl -fsSL --max-time 10 "$tessera_releases" 2>/dev/null \
+    | jq -r '.tag_name // ""' 2>/dev/null | sed 's/^v//' || echo '')"
+fi
+
+jq -n \
+  --arg pluginCurrent "$plugin_current" \
+  --arg pluginLatest "$plugin_latest" \
+  --arg tesseraCurrent "$tessera_current" \
+  --arg tesseraLatest "$tessera_latest" \
+  '{
+    plugin: {
+      current: (if $pluginCurrent == "" then null else $pluginCurrent end),
+      latest: (if $pluginLatest == "" then null else $pluginLatest end),
+      checked: ($pluginLatest != ""),
+      updateAvailable: ($pluginLatest != "" and $pluginCurrent != ""
+                        and $pluginLatest != $pluginCurrent)
+    },
+    tessera: {
+      current: (if $tesseraCurrent == "" then null else $tesseraCurrent end),
+      latest: (if $tesseraLatest == "" then null else $tesseraLatest end),
+      checked: ($tesseraLatest != ""),
+      updateAvailable: ($tesseraLatest != "" and $tesseraCurrent != ""
+                        and $tesseraLatest != $tesseraCurrent)
+    }
+  }'
+
+exit 0

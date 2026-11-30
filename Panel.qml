@@ -55,6 +55,19 @@ Item {
   // own settings knob). GPU and auto are the same path today.
   property string backend: "auto"
 
+  readonly property string updateCheckPath: pluginDir + "bin/tessera-update-check"
+  readonly property string pluginUpdatePath: pluginDir + "bin/plugin-update"
+
+  // Last update-check result (bin/tessera-update-check JSON) or null.
+  property var updateInfo: null
+  property bool updateChecked: false
+
+  // Ask option: prepend the panel's own machine readings to the
+  // prompt, so the model answers about THIS box instead of inventing
+  // one (the founder's first Ask was "evaluate the hardware you are
+  // on", which a bare prompt cannot answer truthfully).
+  property bool attachMachine: false
+
   function open(payloadJson) {
     if (payloadJson) {
       try {
@@ -137,6 +150,33 @@ Item {
   }
 
   Process {
+    id: updateCheckProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.updateChecked = true
+        try { root.updateInfo = JSON.parse(String(text || "")) }
+        catch (e) { root.updateInfo = null }
+      }
+    }
+  }
+
+  Process {
+    id: pluginUpdateProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.notice = String(text || "").trim()
+        root.updateChecked = false
+        root.updateInfo = null
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
     id: infomarchyInstallProcess
     running: false
     stdout: StdioCollector {
@@ -199,8 +239,31 @@ Item {
     var prompt = promptField.text.trim()
     if (prompt === "" || askProcess.running) return
     root.reply = "asking " + (probe.modelLabel || "the model") + " …"
-    askProcess.command = [askPath, String(probe.port), prompt]
+    var effective = prompt
+    if (root.attachMachine) {
+      var bits = []
+      if (probe.gpuLine !== "") bits.push(probe.gpuLine)
+      if (probe.hostLine !== "") bits.push(probe.hostLine)
+      if (probe.sizeLine !== "") bits.push(probe.sizeLine)
+      if (bits.length > 0)
+        effective = "Machine you are running on: " + bits.join(". ")
+          + ".\n\n" + prompt
+    }
+    askProcess.command = [askPath, String(probe.port), effective]
     askProcess.running = true
+  }
+
+  function checkUpdates() {
+    if (updateCheckProcess.running) return
+    updateCheckProcess.command = [updateCheckPath]
+    updateCheckProcess.running = true
+  }
+
+  function updatePlugin() {
+    if (pluginUpdateProcess.running) return
+    root.notice = "updating the plugin…"
+    pluginUpdateProcess.command = [pluginUpdatePath]
+    pluginUpdateProcess.running = true
   }
 
   FloatingWindow {
@@ -318,6 +381,26 @@ Item {
             wrapMode: Text.Wrap
           }
 
+          Text {
+            Layout.fillWidth: true
+            visible: probe.starting
+            text: "starting — the log below is the progress: weights download, compile, then ready. First start takes minutes; this is normal, not stuck."
+              + (probe.serverPhase !== "" ? "\nlast line: " + probe.serverPhase : "")
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.logTailText !== ""
+            text: probe.logTailText
+            color: Qt.darker(Color.foreground, 1.5)
+            font.family: "monospace"
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WrapAnywhere
+          }
+
           RowLayout {
             Layout.fillWidth: true
             spacing: Style.space(8)
@@ -417,6 +500,59 @@ Item {
             color: Qt.darker(Color.foreground, 1.5)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
+          }
+        }
+      }
+
+      GroupBox {
+        Layout.fillWidth: true
+        title: "Updates"
+        visible: probe.state !== "missing"
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(8)
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+
+            Button {
+              text: updateCheckProcess.running ? "Checking…" : "Check for updates"
+              enabled: !updateCheckProcess.running
+              onClicked: root.checkUpdates()
+            }
+
+            Button {
+              text: pluginUpdateProcess.running ? "Updating…" : "Update plugin"
+              visible: !!(root.updateInfo && root.updateInfo.plugin
+                          && root.updateInfo.plugin.updateAvailable)
+              enabled: !pluginUpdateProcess.running
+              onClicked: root.updatePlugin()
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: {
+                if (!root.updateChecked) return "Checks this plugin and tesserax against their release sources. Nothing installs without the button."
+                if (!root.updateInfo) return "check failed — no answer from the release sources."
+                var p = root.updateInfo.plugin || {}
+                var t = root.updateInfo.tessera || {}
+                var lines = []
+                if (p.checked) lines.push(p.updateAvailable
+                  ? "plugin: " + p.current + " -> " + p.latest + " available"
+                  : "plugin: current (" + p.current + ")")
+                else lines.push("plugin: check failed")
+                if (t.checked) lines.push(t.updateAvailable
+                  ? "tesserax: " + t.current + " -> " + t.latest + " available (Update tesserax, in Server above)"
+                  : "tesserax: current (" + (t.current || "?") + ")")
+                else lines.push("tesserax: check failed")
+                return lines.join("\n")
+              }
+              color: Color.foreground
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
           }
         }
       }
@@ -609,10 +745,26 @@ Item {
             }
 
             Button {
+              text: "Machine context"
+              checkable: true
+              checked: root.attachMachine
+              onClicked: root.attachMachine = checked
+            }
+
+            Button {
               text: askProcess.running ? "…" : "Ask"
               enabled: !askProcess.running
               onClicked: root.ask()
             }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: root.attachMachine
+            text: "The panel's own machine readings (GPU, CPU/RAM/disk, fit) are prepended to your prompt, so the model answers about this box."
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
           }
 
           ScrollView {

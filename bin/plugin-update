@@ -1,0 +1,71 @@
+#!/bin/bash
+
+# somacomarchy.tessera self-update: apply the shell's own plugin
+# update for THIS plugin. The shell owns the mechanism (fetch, diff,
+# fast-forward of the plugin's git checkout); this script is the
+# panel's one wrapper around it, with the same honesty contract as
+# the other bin/ scripts: pidfile guard, full log, one-line verdict,
+# exit 0 on every handled path.
+#
+# After a successful update the running shell still holds the old
+# QML (keepLoaded panels load code at summon/start), so the verdict
+# says to restart the shell — that restart is the operator's act,
+# never done from here.
+#
+# Usage: plugin-update
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+log_file="$state_dir/plugin-update.log"
+run_pid_file="$state_dir/plugin-update.pid"
+plugin_id="somacomarchy.tessera"
+plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$plugin_id"
+
+say() {
+  echo "plugin-update: $1" | systemd-cat -t plugin-update 2>/dev/null || true
+  echo "plugin-update: $1"
+}
+
+version_of() {
+  if [[ -f $plugin_dir/manifest.json ]]; then
+    jq -r '.version // ""' "$plugin_dir/manifest.json" 2>/dev/null || echo ''
+  fi
+}
+
+if [[ -f $run_pid_file ]]; then
+  read -r old_pid < "$run_pid_file" || old_pid=""
+  if [[ -n $old_pid ]] && kill -0 "$old_pid" 2>/dev/null; then
+    say "a plugin update is already running (pid $old_pid) — nothing started"
+    exit 0
+  fi
+fi
+
+if ! command -v omarchy >/dev/null 2>&1; then
+  say "omarchy CLI not on PATH — update by hand: omarchy plugin update $plugin_id"
+  exit 0
+fi
+
+mkdir -p "$state_dir"
+echo $$ > "$run_pid_file"
+trap 'rm -f "$run_pid_file"' EXIT
+
+before="$(version_of)"
+say "updating plugin $plugin_id (current: ${before:-unknown}) — log: $log_file"
+{
+  echo "=== plugin-update $(date -Is) before: ${before:-<none>} ==="
+} >> "$log_file"
+
+if timeout 300 omarchy plugin update "$plugin_id" --yes >> "$log_file" 2>&1; then
+  after="$(version_of)"
+  if [[ -n $after && -n $before && "$after" != "$before" ]]; then
+    say "updated: plugin $before -> $after — restart the shell to load it: omarchy restart shell"
+  elif [[ -n $after ]]; then
+    say "already current: plugin $after (no newer version on the remote)"
+  else
+    say "update ran, but the installed version could not be read back — see $log_file"
+  fi
+else
+  rc=$?
+  say "plugin update failed or timed out (exit $rc) — see $log_file"
+fi
+
+exit 0

@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.4.0, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.4.0 is a local build until pushed). Honest state, in the open:
+**v0.5.0, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.5.0 is a local build until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -52,6 +52,12 @@
   its collector needs it. Infomarchy has no third-party provider
   slot, so Tessera cannot appear on its desk yet; a tested upstream
   contribution adding one is drafted in `docs/`.
+- **v0.5.0 (VM-verified, device check pending):** an **Updates**
+  group — one check compares the plugin and tesserax against their
+  release sources, and an **Update plugin** button applies the
+  shell's own plugin update; the Server group shows the serve log
+  tail and start phase while a start is in flight; the Ask box can
+  attach the panel's machine readings to the prompt.
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -204,6 +210,43 @@ wrapper around that act:
 - Updating does not disturb a running server: the loaded process
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
+
+## Updates: check first, install on the button
+
+The panel's **Updates** group answers "is there anything newer"
+before anything installs:
+
+- **Check for updates** (`bin/tessera-update-check`, read-only)
+  compares this plugin's manifest version against the showcase
+  repo's master manifest, and the installed `tesserax --version`
+  against the newest kindlingai/tessera GitHub release. Each side
+  reports separately; a failed check says "check failed", never
+  "current".
+- **Update plugin** (appears when the check finds one) runs
+  `bin/plugin-update`, a guarded wrapper over the shell's own
+  `omarchy plugin update somacomarchy.tessera --yes`. The running
+  shell keeps the old QML until restarted, and the verdict line
+  says so — the restart is the operator's act.
+- tesserax updates keep their existing route (the official
+  installer re-run, in the Server group); the Updates group only
+  reports that one exists.
+
+## While a start is in flight, the log is in the panel
+
+A first start downloads weights and compiles kernels while the
+health endpoint says nothing — the exact spot where an operator
+asks "is it stuck?". The probe now carries the serve log's tail and
+its last line as the server's **phase**, and the Server group shows
+both: a starting notice ("weights download, compile, then ready —
+minutes is normal") plus the raw tail. The same tail stays visible
+afterward, so a failed load (the `no NVRTC` night) reads in the
+panel instead of a terminal.
+
+The Ask box gains a **Machine context** toggle: when on, the
+panel's own readings (GPU line, host line, fit verdict) are
+prepended to the prompt, so "evaluate the hardware you are on" —
+the founder's first real question — reaches a model that can answer
+it about this box instead of inventing one.
 
 ## Backend: GPU needs the CUDA toolkit; CPU always works
 
@@ -369,10 +412,13 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 5. Update through the panel against a real newer release (the stub
    proved the flow; a real version bump has not happened yet).
 
-Versions 0.1.0–0.3.0 of this plugin are published at
+Versions 0.1.0–0.4.0 of this plugin are published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.4.0 (backend control, dependency offers, Infomarchy group) is a
-local build until its push is approved.
+0.5.0 (update checks + plugin self-update, serve-log/phase display,
+Ask machine-context) is a local build until its push is approved.
+v0.5.0's update check was verified against the live endpoints from
+the build VM: plugin latest read 0.4.0 (the then-current push) and
+the newest Tessera release read 0.4.11, matching the founder's box.
 
 ## License
 

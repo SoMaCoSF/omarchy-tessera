@@ -141,6 +141,18 @@ Item {
     return parts.join("  ·  ")
   }
 
+  // Start-phase + log views: while the server process is alive but
+  // /health is silent, the serve log's last line is the phase
+  // ("compile", "weights", "ready: ..."); the tail is shown verbatim.
+  readonly property string serverPhase: status && status.server && status.server.phase
+    ? String(status.server.phase) : ""
+  readonly property bool starting: !!(status && status.server && status.server.pidAlive)
+    && state === "stopped"
+  readonly property string logTailText: {
+    if (!status || !status.server || !Array.isArray(status.server.logTail)) return ""
+    return status.server.logTail.join("\n")
+  }
+
   // Dependency + companion views (probe deps / infomarchy blocks).
   readonly property var depsInfo: status && status.deps ? status.deps : null
   readonly property bool bunPresent: !!(depsInfo && depsInfo.bun)
