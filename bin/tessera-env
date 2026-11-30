@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera secrets: the .env file, under the estate's
 # KEYS discipline (Imbue's conducted-load law, at harness scale):

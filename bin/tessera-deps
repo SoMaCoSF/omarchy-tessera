@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera dependency installs: the two system packages
 # the wider setup needs, offered honestly from the panel.

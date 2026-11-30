@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera update check: is there a newer plugin, and a
 # newer tesserax, than what is running? Read-only. Prints one JSON
@@ -98,5 +99,22 @@ jq -n \
                         and $tesseraLatest != $tesseraCurrent)
     }
   }'
+
+# Durable verdict line (bin/tessera-log). Stdout above is the
+# contract and stays untouched; this goes to the file log only.
+# The two booleans mirror the jq expressions exactly.
+tessera_checked="false"
+[[ -n $tessera_latest ]] && tessera_checked="true"
+tessera_update="false"
+if [[ $tessera_checked == "true" && -n $tessera_current \
+      && $tessera_latest != "$tessera_current" ]]; then
+  tessera_update="true"
+fi
+logger="$(dirname "${BASH_SOURCE[0]}")/tessera-log"
+if [[ -x $logger ]]; then
+  "$logger" update-check \
+    "plugin current=${plugin_current:-none} latest=${plugin_latest:-none} checked=$plugin_checked update=$plugin_update; tessera current=${tessera_current:-none} latest=${tessera_latest:-none} checked=$tessera_checked update=$tessera_update" \
+    >/dev/null 2>&1 || true
+fi
 
 exit 0

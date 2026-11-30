@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera serve guard: start/stop the local tessera server.
 #
@@ -45,6 +46,22 @@ mem_record() {
   fi
 }
 
+# Best-effort perf record (bin/tessera-perf); never blocks serving.
+perf_record() {
+  local perf="$(dirname "$0")/tessera-perf"
+  if [[ -x $perf ]]; then
+    "$perf" "$@" >/dev/null 2>&1 || true
+  fi
+}
+
+# Best-effort durable log line (bin/tessera-log); never blocks serving.
+log_event() {
+  local logger="$(dirname "$0")/tessera-log"
+  if [[ -x $logger ]]; then
+    "$logger" serve "$1" >/dev/null 2>&1 || true
+  fi
+}
+
 alive_pid() {
   local p=""
   if [[ -f $pid_file ]]; then
@@ -63,10 +80,12 @@ case "${1:-}" in
     backend="${3:-auto}"
     if p="$(alive_pid)"; then
       say "server already running (pid $p)"
+      log_event "start skipped — already running (pid $p)"
       exit 0
     fi
     if ! command -v tesserax >/dev/null 2>&1; then
       say "no tesserax binary on PATH — nothing started, shell unaffected"
+      log_event "start skipped — no tesserax binary on PATH"
       exit 0
     fi
     mkdir -p "$state_dir"
@@ -74,12 +93,47 @@ case "${1:-}" in
     if [[ $backend == "cpu" ]]; then
       export TESSERA_BACKEND=host
     fi
-    setsid nohup tesserax --recipe "$recipe" serve \
+    # Mode pick (FEATURE-MAP.md section 8): a recipe name or git source
+    # goes to --recipe; an hf: reference or a local model directory
+    # (config.json present, no recipe.toml) goes to --model.
+    mode_flag="--recipe"
+    if [[ $recipe == hf:* ]]; then
+      mode_flag="--model"
+    elif [[ -d $recipe && -f $recipe/config.json && ! -f $recipe/recipe.toml ]]; then
+      mode_flag="--model"
+    fi
+    # The serve log grows by append: mark the offset so the perf
+    # waiter never records a stale ready line as this run's.
+    log_mark=0
+    [[ -f $log_file ]] && log_mark="$(wc -c < "$log_file")"
+    setsid nohup tesserax "$mode_flag" "$recipe" serve \
       --host 127.0.0.1 --port 0 --port-file "$port_file" \
       >> "$log_file" 2>&1 &
     echo $! > "$pid_file"
     say "starting tessera server, recipe $recipe, backend $backend (pid $!, log $log_file)"
+    log_event "start recipe $recipe backend $backend pid $!"
     mem_record serve-start "started $recipe (backend $backend)"
+    # Detached perf waiter: when this run's ready line lands in the
+    # log, record the serve (build, model, backend, ready_s) in the
+    # perf DB. Past the cap it records nothing rather than a wrong
+    # number. See docs/PERF-DB.md.
+    ( ready_line=""
+      for _ in $(seq 1 90); do
+        ready_line="$(tail -c "+$((log_mark + 1))" "$log_file" 2>/dev/null \
+          | grep -m1 '^ready:' || true)"
+        [[ -n $ready_line ]] && break
+        alive_pid >/dev/null || break
+        sleep 2
+      done
+      if [[ -n $ready_line ]]; then
+        ready_s="$(printf '%s' "$ready_line" \
+          | sed -n 's/.* in \([0-9][0-9.]*\) s.*/\1/p')"
+        build="$(tesserax --version 2>/dev/null | head -n 1 \
+          | sed -n 's/^tesserax \([^ ]*\).*/\1/p')"
+        [[ -n $ready_s && -n $build ]] && perf_record record-serve \
+          --model "$recipe" --backend "$backend" \
+          --ready-s "$ready_s" --build "$build"
+      fi ) >/dev/null 2>&1 &
     ;;
   stop)
     if p="$(alive_pid)"; then
@@ -90,6 +144,7 @@ case "${1:-}" in
       done
       kill -9 "$p" 2>/dev/null || true
       say "server stopped (pid $p)"
+      log_event "stop pid $p"
       mem_record serve-stop "stopped server (pid $p)"
     else
       say "no plugin-started server running"

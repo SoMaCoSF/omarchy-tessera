@@ -1,0 +1,101 @@
+<!-- dashboard plate for somacomarchy.tessera · SOM-DOC-10967-v1.0.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1024" width="1440" height="1024" font-family="ui-monospace, 'IBM Plex Mono', Menlo, Consolas, monospace">
+<title>Tessera Dashboard Plate — the harness loop: panel, server, /metrics, dashboard</title>
+<rect x="0" y="0" width="1440" height="1024" fill="#08090A"/>
+<text x="64" y="60" font-size="12" fill="#9A978E" letter-spacing="0.12em">SOMACOMARCHY.TESSERA · OMARCHY PLUGIN · DASHBOARD PLATE</text>
+<text x="1376" y="60" font-size="12" fill="#9A978E" text-anchor="end" letter-spacing="0.12em">LANDING TODAY · 2026-11-30</text>
+<text x="64" y="108" font-size="32" fill="#E8E6E1" font-weight="700" letter-spacing="0.04em">THE DASHBOARD LOOP</text>
+<text x="64" y="144" font-size="14" fill="#9A978E">The panel seats the server in the bar; the server reports itself; the dashboard renders the record.</text>
+<line x1="64" y1="168" x2="1376" y2="168" stroke="#2A2D31" stroke-width="1"/>
+<text x="64" y="200" font-size="12" fill="#565A60" letter-spacing="0.14em">ONE LOOP — FOUR STATIONS</text>
+
+<!-- 01 · THE BAR + PANEL -->
+<rect x="64" y="216" width="310" height="320" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<polygon points="94,242 83.6,248 83.6,260 94,266 104.4,260 104.4,248" fill="none" stroke="#E8E6E1" stroke-width="1.5"/>
+<text x="118" y="260" font-size="14" fill="#E8E6E1" font-weight="700">01 · THE BAR + PANEL</text>
+<text x="88" y="286" font-size="11" fill="#565A60" letter-spacing="0.1em">IN THE SHELL — QUICKSHELL</text>
+<circle cx="94" cy="330" r="5" fill="#C9A227"/>
+<text x="110" y="335" font-size="12" fill="#9A978E">gold dot when serving,</text>
+<text x="88" y="361" font-size="12" fill="#9A978E">dim when stopped, cross</text>
+<text x="88" y="387" font-size="12" fill="#9A978E">when no binary is found.</text>
+<text x="88" y="425" font-size="12" fill="#9A978E">Panel: state, port, models,</text>
+<text x="88" y="451" font-size="12" fill="#9A978E">size report, recipe picker,</text>
+<text x="88" y="477" font-size="12" fill="#9A978E">start / stop, the Ask box.</text>
+<text x="88" y="515" font-size="12" fill="#565A60">Click summons the panel.</text>
+
+<!-- arrow 1 to 2 -->
+<line x1="380" y1="376" x2="388" y2="376" stroke="#9A978E" stroke-width="1.5"/>
+<polygon points="398,376 388,371 388,381" fill="#9A978E"/>
+
+<!-- 02 · TESSERAX SERVER -->
+<rect x="398" y="216" width="310" height="320" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<polygon points="428,242 417.6,248 417.6,260 428,266 438.4,260 438.4,248" fill="none" stroke="#E8E6E1" stroke-width="1.5"/>
+<text x="452" y="260" font-size="14" fill="#E8E6E1" font-weight="700">02 · TESSERAX SERVER</text>
+<text x="422" y="286" font-size="11" fill="#565A60" letter-spacing="0.1em">NATIVE — BESIDE THE SHELL</text>
+<text x="422" y="335" font-size="12" fill="#9A978E">The engine, on its own seat.</text>
+<text x="422" y="361" font-size="12" fill="#9A978E">Loopback only: 127.0.0.1.</text>
+<text x="422" y="387" font-size="12" fill="#9A978E">Port found via the port-file;</text>
+<text x="422" y="413" font-size="12" fill="#9A978E">a hand-started server is</text>
+<text x="422" y="439" font-size="12" fill="#9A978E">found on port 8080.</text>
+<text x="422" y="477" font-size="12" fill="#9A978E">GET /health · /version</text>
+<text x="422" y="503" font-size="12" fill="#9A978E">GET /v1/models · POST chat</text>
+
+<!-- arrow 2 to 3 -->
+<line x1="714" y1="376" x2="722" y2="376" stroke="#9A978E" stroke-width="1.5"/>
+<polygon points="732,376 722,371 722,381" fill="#9A978E"/>
+
+<!-- 03 · /METRICS -->
+<rect x="732" y="216" width="310" height="320" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<polygon points="762,242 751.6,248 751.6,260 762,266 772.4,260 772.4,248" fill="none" stroke="#E8E6E1" stroke-width="1.5"/>
+<text x="786" y="260" font-size="14" fill="#E8E6E1" font-weight="700">03 · /METRICS</text>
+<text x="756" y="286" font-size="11" fill="#565A60" letter-spacing="0.1em">THE SERVER'S OWN REPORT</text>
+<text x="756" y="335" font-size="13" fill="#C9A227" font-weight="700">GET /metrics</text>
+<text x="756" y="361" font-size="12" fill="#9A978E">tokens, timings, totals:</text>
+<text x="756" y="387" font-size="12" fill="#9A978E">whatever the server</text>
+<text x="756" y="413" font-size="12" fill="#9A978E">publishes, as it publishes.</text>
+<text x="756" y="451" font-size="12" fill="#9A978E">Read by the probe on its</text>
+<text x="756" y="477" font-size="12" fill="#9A978E">normal poll: no new wire,</text>
+<text x="756" y="503" font-size="12" fill="#9A978E">no new process.</text>
+
+<!-- arrow 3 to 4 -->
+<line x1="1048" y1="376" x2="1056" y2="376" stroke="#9A978E" stroke-width="1.5"/>
+<polygon points="1066,376 1056,371 1056,381" fill="#9A978E"/>
+
+<!-- 04 · THE DASHBOARD -->
+<rect x="1066" y="216" width="310" height="320" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<polygon points="1096,242 1085.6,248 1085.6,260 1096,266 1106.4,260 1106.4,248" fill="none" stroke="#E8E6E1" stroke-width="1.5"/>
+<text x="1120" y="260" font-size="14" fill="#E8E6E1" font-weight="700">04 · THE DASHBOARD</text>
+<text x="1090" y="286" font-size="11" fill="#565A60" letter-spacing="0.1em">LOCALHOST — SNAPSHOT MODE</text>
+<text x="1090" y="335" font-size="12" fill="#9A978E">One page on the box:</text>
+<text x="1090" y="361" font-size="12" fill="#9A978E">state · throughput · memory,</text>
+<text x="1090" y="387" font-size="12" fill="#9A978E">drawn from the readings.</text>
+<rect x="1090" y="452" width="36" height="34" fill="#565A60"/>
+<rect x="1138" y="428" width="36" height="58" fill="#C9A227"/>
+<rect x="1186" y="442" width="36" height="44" fill="#565A60"/>
+<line x1="1090" y1="486" x2="1352" y2="486" stroke="#2A2D31" stroke-width="1"/>
+<text x="1090" y="515" font-size="12" fill="#565A60">Snapshot: a static copy to share.</text>
+
+<!-- THE SEAM -->
+<rect x="64" y="568" width="1312" height="48" fill="#101214" stroke="#C9A227" stroke-width="1"/>
+<text x="720" y="598" font-size="13" fill="#C9A227" font-weight="700" text-anchor="middle" letter-spacing="0.08em">THE SEAM · QML READS ONE JSON RECORD · THE MODEL NEVER RUNS IN THE SHELL</text>
+
+<!-- READINGS, NOT GUESSES -->
+<rect x="64" y="648" width="640" height="200" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="88" y="684" font-size="14" fill="#E8E6E1" font-weight="700">READINGS, NOT GUESSES</text>
+<text x="88" y="724" font-size="12" fill="#9A978E">Every number on the dashboard traces to a reading:</text>
+<text x="88" y="750" font-size="12" fill="#9A978E">probe JSON · tesserax size · nvidia-smi · /metrics.</text>
+<text x="88" y="786" font-size="12" fill="#9A978E">A failed read prints as a failure.</text>
+<text x="88" y="812" font-size="12" fill="#9A978E">It never reads as zero, never as current.</text>
+
+<!-- HONEST STATE -->
+<rect x="736" y="648" width="640" height="200" fill="#101214" stroke="#2A2D31" stroke-width="1"/>
+<text x="760" y="684" font-size="14" fill="#E8E6E1" font-weight="700">HONEST STATE</text>
+<text x="760" y="724" font-size="12" fill="#9A978E">Shipped (v0.10.0): bar, panel, serve, ask.</text>
+<text x="760" y="750" font-size="12" fill="#9A978E">Landing today (2026-11-30): the /metrics feed in</text>
+<text x="760" y="776" font-size="12" fill="#9A978E">the probe, the dashboard page, snapshot mode.</text>
+<text x="760" y="812" font-size="12" fill="#9A978E">Device proofs: the README's honest seams.</text>
+
+<line x1="64" y1="896" x2="1376" y2="896" stroke="#2A2D31" stroke-width="1"/>
+<text x="64" y="932" font-size="12" fill="#565A60">ONE PLUGIN · SOMACOMARCHY.TESSERA · STATE IN ~/.local/state/omarchy/tessera/</text>
+<text x="1376" y="932" font-size="12" fill="#C9A227" font-weight="700" text-anchor="end">BRIDGE, NOT CONTAINER.</text>
+</svg>

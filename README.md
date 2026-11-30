@@ -1,136 +1,3 @@
-# somacomarchy.tessera — Tessera, seated in Omarchy
-
-> **A bridge, not a container.** A local [Tessera](https://github.com/kindlingai/tessera)
-> inference server gets a real desktop surface in the Omarchy shell —
-> live state in the bar, a panel to start/stop the server and ask the
-> loaded model — while Tessera itself stays a native process beside
-> the shell. No model runs inside the shell.
-
-![Architecture](infographic/tessera-bridge.svg)
-
-- **Interactive version:** [`infographic/tessera-bridge.html`](infographic/tessera-bridge.html)
-- **Motion (20 s):** [`infographic/tessera-bridge.mp4`](infographic/tessera-bridge.mp4) · [`infographic/tessera-bridge.gif`](infographic/tessera-bridge.gif)
-- **Showcase page:** [`index.html`](index.html) — open it from disk, it stands alone.
-
-## Status — read this first
-
-**v0.10.0, 2026-11-29** (v0.1.0 was the initial build, same day).
-Honest state, in the open:
-
-- **Proven on the build VM:** the bridge logic (probe / serve / ask)
-  was exercised end-to-end against a local test double implementing
-  Tessera's documented HTTP responses; the manifest parses and
-  follows the upstream third-party plugin contract. v0.2.0 adds
-  **Install / Update** in the panel (`bin/tessera-install`, the
-  official installer re-run — Tessera has no self-update command),
-  exercised end-to-end against a stub installer: fresh install,
-  already-current, version-bump update, concurrency guard, and the
-  HTTP-failure path.
-- **Proven on real hardware (omen-02, founder-operated,
-  2026-11-29):** the plugin installs via `omarchy plugin add`; the
-  bar widget renders in the real shell — dimmed, correctly
-  reporting no `tesserax` on the box; the panel summons and renders
-  (after the 0.2.1 FloatingWindow fix — as first built it silently
-  rendered nowhere, because the shell's panel Loader gives a panel
-  Item no visual surface and a panel must own its own window); and
-  **Install tesserax** through the panel downloaded the real
-  release and flipped the panel to the installed state. v0.3.0 adds
-  the **Machine** group (nvidia-smi GPU, CPU/RAM/disk, tesserax's
-  own fit verdict), proven against a stub `nvidia-smi` on the VM.
-- **Live run PROVEN on omen-02 (2026-11-29):** qwen3-0.6b serving
-  on loopback through the plugin's own serve script, the panel
-  reporting `serving`, the loaded model listed, and the Ask box
-  live. The GPU path is blocked on that box by a missing CUDA
-  toolkit (Tessera compiles kernels via NVRTC at load; the driver
-  alone is not enough), so the run used Tessera's CPU backend
-  (`TESSERA_BACKEND=host`: 484 of 484 compiled, ready in 2.5 s).
-- **v0.4.0 (VM-verified, device check pending):** a **Backend**
-  control in the panel (Auto / GPU / CPU for the next Start), a
-  **CUDA toolkit** row with a terminal-mediated install offer
-  (`bin/tessera-deps`), and an **Infomarchy** group — detect,
-  install, and open the companion desk plugin, with bun offered when
-  its collector needs it. Infomarchy has no third-party provider
-  slot, so Tessera cannot appear on its desk yet; a tested upstream
-  contribution adding one is drafted in `docs/`.
-- **v0.5.0 (VM-verified, device check pending):** an **Updates**
-  group — one check compares the plugin and tesserax against their
-  release sources, and an **Update plugin** button applies the
-  shell's own plugin update; the Server group shows the serve log
-  tail and start phase while a start is in flight; the Ask box can
-  attach the panel's machine readings to the prompt.
-- **v0.6.0 (proven on device 2026-11-29 — panel screenshot from
-  omen-02: serve-log tail, backend control, Machine group,
-  Infomarchy installed branch, MCP group with the real binary
-  path, and Memory group all render live; one defect found: the
-  update check failed on the box while passing from the build VM):**
-  the **Ask fix**
-  (the first version could return nothing silently — Tessera parks
-  reasoning in `message.reasoning_content` and can return null
-  content; errors now print their real reason), the **tessomaco**
-  terminal harness (the whole panel as one CLI), an **MCP** group
-  (Tessera's own `tesserax mcp` front end, offered as client config
-  — the panel itself drives CLI + HTTP), a **Memory** group (an
-  append-only local log of the harness's acts under provisional
-  IMBUUIDs), and the architecture plate displayed in the panel's
-  About group.
-- **v0.6.1 (VM-verified, device check pending):** the update check
-  grows fallback sources — plugin latest falls back to a git
-  SHA comparison against the installed checkout's own remote, and
-  the Tessera latest falls back to the releases atom feed when the
-  API refuses (the 0.6.0 device failure above). Both fallback paths
-  exercised from the build VM with the primary sources forced dead.
-- **v0.7.0 (VM-verified, device check pending):** Imbue elements
-  land where apropos — the Ask box becomes a **Conversation**
-  thread rendered from the memory log (MUSE panel shape; each ask
-  still one completion, labelled on the group), an **Expand**
-  toggle for the window, **Memory search** over the records and
-  the serve log (Everything Search at harness scale), and the
-  **hex mark** in the header, gold only when serving. File
-  explorer and spiral menu deliberately stay with Imbue proper.
-- **v0.8.0 (VM-verified, device check pending):** fork-study
-  adoptions — the whole panel **scrolls** (eight groups clipped
-  with no scroll container before this; the founder's screenshot
-  showed it), **focus discipline** (prompt focused on open, Esc
-  closes), **fitted sizing** clamped to the screen, and the hex
-  mark **spins** while a start compiles or an ask is in flight.
-  The 140ms fade is deferred on purpose: it touches the
-  device-proven close contract.
-- **v0.9.0 (VM-verified, device check pending):** Imbue-study
-  adoptions — **blocker-with-reason** on the gated Start,
-  **conversation fidelity** (questions land in the thread at once
-  with a pending slot and elapsed counter; replies carry a time ·
-  model meta line; Enter sends, Shift+Enter newlines), a **KPI
-  strip** under the header, **persisted panel state** (backend,
-  expansion, machine-context — corrupt file preserved aside,
-  never wiped), and **search v2** (debounce, scope chips, hit
-  counts). Collapsible groups deferred to their own round.
-- **v0.10.0 (VM-verified, device check pending):** the station
-  round — the Update button now runs **all of the CLI**
-  (update → remove + re-add fallback for a stuck checkout →
-  detached shell restart; "Update everything" adds tesserax);
-  **text is selectable** on every reading surface; the **silent
-  ask** is diagnosed (corrupt-line-tolerant memory reads, replies
-  that cannot vanish, a Diagnose ask button reporting the reply's
-  shape); the panel is **Station-aware** (station display,
-  Prev/Next push, per-station persisted choices —
-  `docs/station-aware-panels.md`, SOM-DOC-10956); and a
-  **secrets shelf** (`tessomaco env`, values never printed).
-- **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
-  through the panel against a real newer release, and a GPU-backed
-  run (needs the CUDA toolkit on the box). Nothing below upgrades
-  that.
-- **No Tessera code is copied.** The plugin invokes the external
-  `tesserax` binary and its documented local API. Tessera is MIT,
-  © 2026 Matt Mastracci — full attribution in [`NOTICE`](NOTICE).
-  Tessera itself was exercised separately in our harvest record
-  (75/75 tests passed; graph equality measured) at pinned commit
-  `6169aa403baba348e8b41a57139134e75a06880c`.
-
-Install, configuration, the full architecture, and the detailed
-proven-vs-owed list are in the plugin README below.
-
----
-
 # Tessera panel for Omarchy (somacomarchy.tessera)
 
 A third-party Omarchy shell plugin that gives a local **Tessera**
@@ -443,9 +310,15 @@ in the terminal. Nothing leaves the box.
 
 The About group displays the architecture plate (SOM-DOC-10954)
 inside the panel — a PNG render of the infographic ships in
-`assets/`. Sending the operator to a browser to understand the
-panel they already have open would be backwards; the interactive
-plate and motion stay in the repo for sharing.
+`assets/`. A second plate, `assets/dashboard-plate.svg`, draws
+the dashboard loop (bar and panel, tesserax server, `/metrics`,
+dashboard) and ships as SVG source in the same folder. Sending
+the operator to a browser to understand the panel they already
+have open would be backwards; the interactive plate and motion
+stay in the repo for sharing. The harness motion (the loop this
+README walks: install, serve, the bar lighting, an ask
+round-trip, the dashboard rendering) lives with the estate's
+motion registry as `tessera-harness` (20.0 s, MP4 + GIF).
 
 ## Updates: check first, install on the button
 
@@ -529,6 +402,91 @@ file contract Infomarchy does read (a remote-agent roster) was
 considered and rejected for this: it describes remote agent fleets,
 and a local model server is not one — bending it would put
 wrong-shaped data on the desk.
+
+## The feature surface: what the harness shows of Tessera
+
+Tessera's public surfaces, read again at the 0.4.15 launch check
+(2026-11-30): the CLI verbs (`serve`, `models`, `size`, `machine`,
+`mcp`), the HTTP endpoints (`GET /health`, `GET /version`,
+`GET /v1/models`, `POST /v1/chat/completions`, `GET /metrics`),
+and the recipe system. The harness rule: a Tessera capability the
+operator cannot see from the panel is a capability the harness is
+hiding. What already ships is listed under "How the bridge works"
+(version, size and fit, the model list, health, the MCP client
+config). The full surface is now mapped in `docs/FEATURE-MAP.md`:
+118 capabilities graded by evidence, with `docs/features.json`
+naming the 56 readings the dashboard can show. The `/metrics` feed
+renders in the dashboard (next section). Wiring those readings
+into the probe record itself, beside the `tesserax machine`
+reading and the full recipe list, is the named next step; it has
+not happened yet, and the probe's JSON shape is unchanged.
+
+## The performance dashboard
+
+The dashboard is the probe record rendered as a page: the same
+readings the panel shows, at page size, for the operator who wants
+the state of a run on a second screen instead of inside a panel.
+
+- **Localhost page.** Served on the box, loopback only. It renders
+  server state, the loaded model, throughput and totals from the
+  server's own `GET /metrics`, the size report's memory figures,
+  and the machine readings (GPU, CPU, RAM, disk). It polls the
+  same local sources the probe reads; nothing leaves the box.
+- **Snapshot mode.** One static copy of the page at a moment: the
+  state of a run, shareable without sharing the box.
+- **Readings, not guesses.** Every number traces to probe JSON,
+  `tesserax size`, `nvidia-smi`, or `/metrics`. A failed read
+  prints as a failure on the page; it never renders as zero and
+  never as current.
+- **History.** Serves, asks and metric samples land in a SQLite
+  perf DB (`bin/tessera-perf`, `docs/PERF-DB.md`), keyed by build,
+  model and machine, so operation compares across models and
+  performance diffs graph across Tessera builds. The dashboard's
+  history section renders those series; machines are never
+  averaged together.
+- **Open it** from the panel's Dashboard button, or by hand:
+  `bin/tessera-dashboard open` (localhost server plus browser),
+  `serve`, `snapshot`, or `print`. Full reference:
+  `docs/DASHBOARD.md`.
+- **The plate.** `assets/dashboard-plate.svg` draws the loop
+  (bar and panel, tesserax server, `/metrics`, dashboard) and
+  ships in `assets/` beside the architecture plate.
+
+## Infomarchy hooks: continuing the wire
+
+The companion desk section above ends at the honest limit:
+Infomarchy 1.5.2 has no third-party provider slot, and the drafted
+upstream contribution in `docs/` is the proposed fix, founder-held.
+The hook work continues from our side: the full study is
+`docs/INFOMARCHY-HOOKS.md`, including the consume path through
+Infomarchy's Web Mode snapshot file and the dashboard snapshot
+contract. The probe already reads Infomarchy's state on disk
+(plugin directory, manifest version, enabled flag in shell.json);
+the hook pass extends that read along the hooks Infomarchy does
+expose, toward the snapshot shape the desk renders from, so the
+desk and this panel end up reading the same record. When a
+Tessera provider lands upstream, no second wire is needed. Until
+then the panel prints the seam where the provider will sit, and
+claims nothing more. The dashboard's snapshot mode takes the
+desk's own lesson: a surface people actually look at is a
+rendered page, not a log file.
+
+## Logging: every act leaves a line
+
+The rule: an act that leaves no line did not happen. What already
+ships: the installer's full output kept in `install.log` in the
+state dir, with the outcome journaled (`journalctl -t
+tessera-install`); the serve log, whose tail and last line ride
+the probe into the panel while a start is in flight and stay
+visible after a failed load; and the IMBUUID-keyed memory log of
+asks, starts, stops, installs and updates (see Memory, above).
+The consolidation (`docs/LOGGING.md`) gives the `bin/`
+scripts one discipline: a shared helper, `bin/tessera-log`,
+a journald tag per script, state-dir logs
+named for the act that wrote them, failures printed with their
+reason in the same sentence as the act, and the dashboard reading
+the same tails the panel shows, so terminal, panel and page can
+never disagree about what the harness did.
 
 ## Machine check
 

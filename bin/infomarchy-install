@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera companion install: add the Infomarchy plugin.
 #

@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera ask: one question to the running server's model.
 #
@@ -19,6 +20,14 @@ mem_record() {
   local mem="$(dirname "$0")/tessera-mem"
   if [[ -x $mem ]]; then
     "$mem" add "$@" >/dev/null 2>&1 || true
+  fi
+}
+
+# Best-effort perf record (bin/tessera-perf); never blocks the ask.
+perf_record() {
+  local perf="$(dirname "$0")/tessera-perf"
+  if [[ -x $perf ]]; then
+    "$perf" "$@" >/dev/null 2>&1 || true
   fi
 }
 
@@ -45,17 +54,42 @@ body="$(jq -n --arg model "$model" --arg content "$prompt" \
 # Capture body and HTTP status separately: a silent -f failure was
 # the first version's blind spot — the panel showed "asking…" and
 # then nothing, with the server's actual answer thrown away.
+t0="$(date +%s.%N)"
 resp="$(curl -s -m 600 -w $'\n%{http_code}' -X POST \
   "http://127.0.0.1:$port/v1/chat/completions" \
   -H 'Content-Type: application/json' -d "$body" 2>/dev/null || echo '')"
+t1="$(date +%s.%N)"
 code="${resp##*$'\n'}"
 payload="${resp%$'\n'*}"
+latency="$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')"
+build="$(curl -sf -m 2 "http://127.0.0.1:$port/version" 2>/dev/null \
+  | jq -r '.version // ""' 2>/dev/null || echo '')"
 
 if [[ $code != "200" ]]; then
+  # A curl-level failure (no HTTP status at all) is a timeout for the
+  # perf record; a real HTTP error is a server answer, not a latency.
+  if [[ -z $code || $code == "000" ]] && [[ -n $build ]]; then
+    perf_record record-ask --model "$model" --build "$build" \
+      --latency-s "$latency" --timeout --prompt-chars "${#prompt}"
+  fi
   detail="$(printf '%s' "$payload" | jq -r '.error.message // ""' 2>/dev/null || echo '')"
   if [[ -z $detail ]]; then detail="$(printf '%s' "$payload" | head -c 200)"; fi
   echo "tessera-ask: server answered HTTP ${code:-none} — ${detail:-no body}"
   exit 0
+fi
+
+# Perf record for a completed ask (docs/PERF-DB.md): latency plus the
+# usage block the server already returns, when it returns one.
+if [[ -n $build ]]; then
+  ctokens="$(printf '%s' "$payload" | jq -r '.usage.completion_tokens // ""' 2>/dev/null || echo '')"
+  if [[ -n $ctokens ]]; then
+    perf_record record-ask --model "$model" --build "$build" \
+      --latency-s "$latency" --ok --prompt-chars "${#prompt}" \
+      --completion-tokens "$ctokens"
+  else
+    perf_record record-ask --model "$model" --build "$build" \
+      --latency-s "$latency" --ok --prompt-chars "${#prompt}"
+  fi
 fi
 
 # Tessera's chat shape (answer.rs at the pin): the visible reply is

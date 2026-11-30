@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera probe: print ONE JSON status object for the plugin.
 #
@@ -59,7 +60,15 @@ fi
 # as JSON. It is only run when a recipe was passed; any failure -> null.
 size="null"
 if [[ -n $bin && -n $recipe ]]; then
-  raw="$(timeout 15 "$bin" --recipe "$recipe" size 2>/dev/null || true)"
+  # Same mode pick as tessera-serve (FEATURE-MAP.md section 8):
+  # hf: refs and local model dirs size through --model.
+  size_flag="--recipe"
+  if [[ $recipe == hf:* ]]; then
+    size_flag="--model"
+  elif [[ -d $recipe && -f $recipe/config.json && ! -f $recipe/recipe.toml ]]; then
+    size_flag="--model"
+  fi
+  raw="$(timeout 15 "$bin" "$size_flag" "$recipe" size 2>/dev/null || true)"
   if [[ -n $raw ]] && printf '%s' "$raw" | jq -e . >/dev/null 2>&1; then
     size="$(printf '%s' "$raw" | jq -c .)"
   fi

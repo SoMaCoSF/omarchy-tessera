@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera install/update: run Tessera's official installer.
 #
@@ -31,6 +32,14 @@ install_url="https://tessera.kindlingai.dev/install"
 say() {
   echo "tessera-install: $1" | systemd-cat -t tessera-install 2>/dev/null || true
   echo "tessera-install: $1"
+}
+
+# Best-effort durable log line (bin/tessera-log); never blocks the install.
+log_event() {
+  local logger="$(dirname "$0")/tessera-log"
+  if [[ -x $logger ]]; then
+    "$logger" install "$1" >/dev/null 2>&1 || true
+  fi
 }
 
 version_of() {
@@ -66,6 +75,7 @@ else
   say "installing tesserax via $install_url — log: $log_file"
 fi
 
+log_event "start (before: ${before:-<none>}) via $install_url"
 {
   echo "=== tessera-install $(date -Is) before: ${before:-<none>} ==="
 } >> "$log_file"
@@ -74,16 +84,21 @@ if timeout 600 bash -c "set -o pipefail; curl -LsSf '$install_url' | sh" >> "$lo
   after="$(version_of)"
   if [[ -z $after ]]; then
     say "installer finished but tesserax is still not on PATH — see $log_file"
+    log_event "finish — installer ran but tesserax still not on PATH"
   elif [[ -n $before && "$after" == "$before" ]]; then
     say "already current: $after (installer re-run, nothing changed)"
+    log_event "finish — already current: $after"
   elif [[ -n $before ]]; then
     say "updated: $before -> $after — restart the server to run the new binary"
+    log_event "finish — updated: $before -> $after"
   else
     say "installed: $after — pick a recipe and press Start"
+    log_event "finish — installed: $after"
   fi
 else
   rc=$?
   say "installer failed or timed out (exit $rc) — see $log_file"
+  log_event "fail — installer exit $rc"
 fi
 
 exit 0

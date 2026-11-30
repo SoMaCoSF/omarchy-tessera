@@ -46,6 +46,7 @@ Item {
   }
   readonly property string servePath: pluginDir + "bin/tessera-serve"
   readonly property string askPath: pluginDir + "bin/tessera-ask"
+  readonly property string dashboardPath: pluginDir + "bin/tessera-dashboard"
   readonly property string installPath: pluginDir + "bin/tessera-install"
   readonly property string depsPath: pluginDir + "bin/tessera-deps"
   readonly property string infomarchyInstallPath: pluginDir + "bin/infomarchy-install"
@@ -356,6 +357,13 @@ Item {
   function openInfomarchy() {
     Quickshell.execDetached(["omarchy-shell", "shell", "toggle",
       "nixfred.infomarchy", "{}"])
+  }
+
+  function openDashboard() {
+    // tessera-dashboard open starts its localhost server if needed
+    // and hands the page to the browser; detached, never blocking.
+    Quickshell.execDetached([dashboardPath, "open"])
+    root.notice = "performance dashboard opening at http://127.0.0.1:8787/"
   }
 
   function startServer() {
@@ -693,6 +701,11 @@ Item {
             Button {
               text: "Refresh"
               onClicked: probe.refresh()
+            }
+
+            Button {
+              text: "Dashboard"
+              onClicked: root.openDashboard()
             }
           }
 

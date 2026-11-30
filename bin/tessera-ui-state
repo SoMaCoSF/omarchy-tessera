@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera UI state: the operator's panel choices,
 # persisted in the plugin state dir across summons — backend,

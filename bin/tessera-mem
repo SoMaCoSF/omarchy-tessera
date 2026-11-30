@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera memory: an append-only, IMBUUID-keyed local
 # record of what the harness did — asks and their replies, server

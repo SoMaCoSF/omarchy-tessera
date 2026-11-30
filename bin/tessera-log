@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# somacomarchy.tessera shared logger. Logging per SOM-DOC-10965
+# (docs/LOGGING.md).
+#
+#   tessera-log <tag> <message...>
+#
+# Appends one ISO-timestamped line to
+#   $STATE/omarchy/tessera/logs/<tag>.log
+# and mirrors the same line to the journal via
+# `systemd-cat -t omarchy-tessera` when systemd-cat exists.
+#
+# Size discipline: when a tag's log passes 1 MB it rotates to
+# .1 / .2 / .3 (three kept, oldest dropped) before the new line
+# is written.
+#
+# Best-effort by contract, like every guard in this plugin: a
+# logging failure never fails the caller — file and journal
+# writes are all `|| true`, and the only non-zero exit is a
+# usage error. Bash + coreutils only.
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+log_dir="$state_dir/logs"
+max_bytes=1048576
+
+tag="${1:-}"
+if [[ -z $tag || $# -lt 2 ]]; then
+  echo "usage: tessera-log <tag> <message...>" >&2
+  exit 2
+fi
+shift
+
+# The tag becomes a filename stem; keep it to plain filename
+# characters so a caller can never aim a line outside logs/.
+tag="$(printf '%s' "$tag" | tr -c 'a-zA-Z0-9._-' '-')"
+message="$*"
+
+mkdir -p "$log_dir" 2>/dev/null || exit 0
+file="$log_dir/$tag.log"
+
+if [[ -f $file ]]; then
+  size="$(stat -c %s "$file" 2>/dev/null || echo 0)"
+  if [[ $size =~ ^[0-9]+$ && $size -ge $max_bytes ]]; then
+    mv -f "$file.2" "$file.3" 2>/dev/null || true
+    mv -f "$file.1" "$file.2" 2>/dev/null || true
+    mv -f "$file" "$file.1" 2>/dev/null || true
+  fi
+fi
+
+line="$(date -Is) [$tag] $message"
+printf '%s\n' "$line" >> "$file" 2>/dev/null || true
+
+if command -v systemd-cat >/dev/null 2>&1; then
+  printf '%s\n' "$line" | systemd-cat -t omarchy-tessera 2>/dev/null || true
+fi
+
+exit 0

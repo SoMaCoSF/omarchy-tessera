@@ -1,0 +1,746 @@
+#!/bin/bash
+
+# somacomarchy.tessera dashboard: a plugin-native performance page.
+#
+# Renders ONE self-contained HTML page (no external assets) from the
+# plugin's own live surfaces, and nothing else:
+#   - bin/tessera-probe            (binary, machine, size/fit, server)
+#   - GET /health /version /metrics on the running server, when up
+#   - $STATE/omarchy/tessera/serve.log tail
+#   - bin/tessera-mem's append-only mem.jsonl (recent rows)
+#   - bin/tessera-perf series/compare, when that CLI exists (the
+#     SQLite perf history; grouped by build x model x machine)
+#   - bin/tessera-update-check     (versions + update status)
+#
+# Honesty contract, same as the probe's: when the server is DOWN the
+# page says so, shows the last known data, and names what is missing.
+# Metrics are parsed generically from the Prometheus text the server
+# actually returns; nothing is invented, estimated, or carried over
+# from a previous render.
+#
+# Modes:
+#   tessera-dashboard print                  HTML to stdout
+#   tessera-dashboard snapshot [--out PATH]  static HTML + dashboard.json
+#   tessera-dashboard serve [--port N]       localhost HTTP, re-render
+#                                            on refresh (default 8787)
+#
+# Snapshot --out: a directory (files land inside it), a *.html path
+# (dashboard.json lands beside it), or omitted (the plugin state
+# dir's dashboard/ folder). A snapshot is a static file pair, ready
+# to be pushed anywhere static files go; publishing one is a
+# separate, founder-tapped act. This script never deploys.
+#
+# bash + python3 stdlib only. No new dependencies.
+
+set -u
+
+plugin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "tessera-dashboard: python3 not found on PATH" >&2
+  exit 1
+fi
+
+export TESSERA_DASH_PLUGIN_DIR="$plugin_dir"
+export TESSERA_DASH_STATE_DIR="$state_dir"
+
+exec python3 - "$@" <<'PYEOF'
+import datetime
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PLUGIN_DIR = os.environ["TESSERA_DASH_PLUGIN_DIR"]
+STATE_DIR = os.environ["TESSERA_DASH_STATE_DIR"]
+BIN_DIR = os.path.join(PLUGIN_DIR, "bin")
+TEMPLATE = os.path.join(PLUGIN_DIR, "assets", "dashboard.html")
+SCHEMA = "tessera-dashboard/1"
+
+# ---------------------------------------------------------------- util
+
+def esc(x):
+    return html.escape("" if x is None else str(x), quote=True)
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+def run(argv, timeout=20):
+    """Run a local helper; return (rc, stdout). Never raises."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True,
+                           timeout=timeout)
+        return p.returncode, p.stdout or ""
+    except Exception:
+        return -1, ""
+
+def fetch(url, timeout=2.5):
+    """GET a loopback URL; return body text or None."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception:
+        return None
+
+def fmt_num(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return f"{v:,}"
+    if isinstance(v, float):
+        if v == int(v) and abs(v) < 1e15:
+            return f"{int(v):,}"
+        return f"{v:.4g}"
+    return str(v)
+
+def fmt_bytes(n):
+    try:
+        n = float(n)
+    except Exception:
+        return str(n)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if abs(n) < 1024 or unit == "TiB":
+            return f"{n:,.1f} {unit}" if unit != "B" else f"{int(n):,} B"
+        n /= 1024.0
+    return str(n)
+
+# ---------------------------------------------------------------- collect
+
+def default_recipe():
+    try:
+        with open(os.path.join(PLUGIN_DIR, "manifest.json")) as f:
+            m = json.load(f)
+        return (m.get("barWidget", {}).get("defaults", {})
+                 .get("recipe")) or None
+    except Exception:
+        return None
+
+def plugin_version():
+    try:
+        with open(os.path.join(PLUGIN_DIR, "manifest.json")) as f:
+            return json.load(f).get("version")
+    except Exception:
+        return None
+
+def collect_probe():
+    probe = os.path.join(BIN_DIR, "tessera-probe")
+    argv = [probe]
+    recipe = default_recipe()
+    if recipe:
+        argv.append(recipe)
+    rc, out = run(argv, timeout=40)
+    try:
+        data = json.loads(out)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {"error": "tessera-probe produced no JSON",
+            "server": {"up": False}}
+
+PROM_RE = re.compile(
+    r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+"
+    r"(-?(?:\d+\.?\d*(?:[eE][+-]?\d+)?|NaN|[+-]?Inf))$")
+
+def parse_prometheus(text, cap=300):
+    rows = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = PROM_RE.match(line)
+        if not m:
+            continue
+        name, labels, raw = m.groups()
+        try:
+            value = float(raw)
+        except Exception:
+            continue
+        rows.append({"name": name, "labels": labels or "", "value": value})
+        if len(rows) >= cap:
+            break
+    rows.sort(key=lambda r: (r["name"], r["labels"]))
+    return rows
+
+def collect_server_http(port):
+    base = f"http://127.0.0.1:{port}"
+    health_raw = fetch(base + "/health")
+    version_raw = fetch(base + "/version")
+    metrics_raw = fetch(base + "/metrics")
+    health = None
+    if health_raw is not None:
+        try:
+            health = json.loads(health_raw)
+        except Exception:
+            health = health_raw.strip()[:200] or True
+    version = None
+    if version_raw is not None:
+        try:
+            version = json.loads(version_raw)
+        except Exception:
+            version = version_raw.strip()[:200]
+    return {
+        "health": health,
+        "version": version,
+        "metricsAvailable": metrics_raw is not None,
+        "metrics": parse_prometheus(metrics_raw) if metrics_raw else [],
+        "metricsRawBytes": len(metrics_raw.encode()) if metrics_raw else 0,
+    }
+
+def collect_log_tail(n=25):
+    path = os.path.join(STATE_DIR, "serve.log")
+    try:
+        with open(path, "rb") as f:
+            data = f.read().decode("utf-8", "replace")
+        lines = [ln for ln in data.splitlines() if ln.strip()]
+        return lines[-n:]
+    except Exception:
+        return []
+
+def collect_mem_tail(n=12):
+    rc, path = run([os.path.join(BIN_DIR, "tessera-mem"), "path"], timeout=5)
+    mem_path = path.strip() or os.path.join(STATE_DIR, "mem.jsonl")
+    rows = []
+    try:
+        with open(mem_path, "rb") as f:
+            lines = f.read().decode("utf-8", "replace").splitlines()
+        for ln in lines[-n:]:
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                rec = json.loads(ln)
+            except Exception:
+                continue
+            rows.append({"id": rec.get("id"), "ts": rec.get("ts"),
+                         "kind": rec.get("kind"),
+                         "summary": rec.get("summary")})
+    except Exception:
+        pass
+    return rows
+
+_update_cache = {"ts": 0.0, "data": None}
+
+def collect_updates(allow_cache=False):
+    if allow_cache and _update_cache["data"] is not None \
+            and time.time() - _update_cache["ts"] < 600:
+        return _update_cache["data"]
+    rc, out = run([os.path.join(BIN_DIR, "tessera-update-check")],
+                  timeout=35)
+    data = None
+    try:
+        parsed = json.loads(out)
+        if isinstance(parsed, dict):
+            data = parsed
+    except Exception:
+        pass
+    _update_cache.update(ts=time.time(), data=data)
+    return data
+
+PERF_METRICS = ("ready_s", "ask_latency_s")
+
+def perf_cli():
+    override = os.environ.get("TESSERA_PERF_BIN")
+    if override and os.path.isfile(override) and os.access(override, os.X_OK):
+        return override
+    cand = os.path.join(BIN_DIR, "tessera-perf")
+    if os.path.isfile(cand) and os.access(cand, os.X_OK):
+        return cand
+    return None
+
+def collect_perf():
+    """Perf history from bin/tessera-perf when it exists.
+
+    Series are grouped by build x model x machine at render time;
+    values are never averaged across machines (or anything else)
+    here: the raw rows pass through untouched.
+    """
+    cli = perf_cli()
+    if not cli:
+        return {"available": False, "source": None,
+                "series": {}, "compare": None}
+    series = {}
+    for metric in PERF_METRICS:
+        rc, out = run([cli, "series", metric], timeout=15)
+        try:
+            rows = json.loads(out)
+            if isinstance(rows, list):
+                series[metric] = rows
+        except Exception:
+            pass
+    compare = None
+    rc, out = run([cli, "compare"], timeout=15)
+    if rc == 0 and out.strip():
+        try:
+            compare = json.loads(out)
+        except Exception:
+            compare = out.strip()[:4000]
+    return {"available": True, "source": "tessera-perf",
+            "series": series, "compare": compare}
+
+def derive_backend(probe, mem_rows):
+    ui = probe.get("ui") or {}
+    if isinstance(ui, dict) and ui.get("backend"):
+        return str(ui["backend"]), "panel UI state"
+    for rec in reversed(mem_rows):
+        if rec.get("kind") == "serve-start" and rec.get("summary"):
+            m = re.search(r"\(backend ([A-Za-z0-9_-]+)\)", rec["summary"])
+            if m:
+                return m.group(1), "last serve-start memory record"
+    return None, None
+
+def collect(allow_update_cache=False):
+    probe = collect_probe()
+    server = probe.get("server") or {}
+    port = server.get("port") or 8080
+    http = collect_server_http(port)
+    mem_rows = collect_mem_tail()
+    backend, backend_src = derive_backend(probe, mem_rows)
+    missing = []
+    if not server.get("up"):
+        missing.append("live server endpoints (/health, /version, "
+                       "/v1/models): server is down")
+    if not http["metricsAvailable"]:
+        missing.append("/metrics: not reachable")
+    if probe.get("size") is None:
+        missing.append("model size/fit reading (tesserax size returned "
+                       "nothing; the binary may be absent)")
+    if not (probe.get("host") or {}).get("gpu"):
+        missing.append("GPU reading (nvidia-smi absent or no NVIDIA GPU)")
+    return {
+        "schema": SCHEMA,
+        "generatedAt": now_iso(),
+        "pluginVersion": plugin_version(),
+        "probe": probe,
+        "serverHttp": http,
+        "serveLogTail": collect_log_tail(),
+        "memTail": mem_rows,
+        "backend": backend,
+        "backendSource": backend_src,
+        "updates": collect_updates(allow_cache=allow_update_cache),
+        "perf": collect_perf(),
+        "missing": missing,
+    }
+
+# ---------------------------------------------------------------- render
+
+def kv_table(pairs):
+    out = ["<table>"]
+    for k, v in pairs:
+        out.append(f'<tr><td class="k">{esc(k)}</td>'
+                   f'<td class="v">{v}</td></tr>')
+    out.append("</table>")
+    return "".join(out)
+
+def flatten(obj, prefix="", depth=0):
+    """Flatten nested JSON into (dotted.key, display) rows."""
+    rows = []
+    if isinstance(obj, dict):
+        for k in sorted(obj.keys()):
+            key = f"{prefix}.{k}" if prefix else str(k)
+            rows.extend(flatten(obj[k], key, depth + 1))
+    elif isinstance(obj, list):
+        for i, item in enumerate(obj[:20]):
+            rows.extend(flatten(item, f"{prefix}[{i}]", depth + 1))
+    else:
+        if isinstance(obj, (int, float)) and not isinstance(obj, bool) \
+                and "byte" in prefix.lower():
+            disp = f"{fmt_num(obj)} <span class='dim'>({fmt_bytes(obj)})</span>"
+        else:
+            disp = esc(fmt_num(obj) if isinstance(obj, (int, float))
+                       else obj)
+        rows.append((prefix, disp))
+    return rows
+
+def render_server(d):
+    probe, server = d["probe"], d["probe"].get("server") or {}
+    up = bool(server.get("up"))
+    models = server.get("models") or []
+    pairs = []
+    if up:
+        pairs.append(("state", '<span class="gold">LIVE</span>'))
+    else:
+        pairs.append(("state", '<span class="down-text">DOWN</span>'))
+    pairs.append(("port", esc(fmt_num(server.get("port")))))
+    pairs.append(("models", esc(", ".join(models)) if models
+                  else '<span class="dim">none reported</span>'))
+    if d["backend"]:
+        pairs.append(("backend",
+                      f'{esc(d["backend"])} <span class="dim">'
+                      f'(from {esc(d["backendSource"])})</span>'))
+    else:
+        pairs.append(("backend", '<span class="dim">unavailable: no '
+                      'panel state or serve-start record names one</span>'))
+    pid = server.get("pid")
+    pairs.append(("pid", esc(fmt_num(pid)) if pid else
+                  '<span class="dim">none recorded</span>'))
+    if pid:
+        pairs.append(("pid alive", "yes" if server.get("pidAlive")
+                      else '<span class="down-text">no (stale pid '
+                      'file)</span>'))
+    pairs.append(("server version",
+                  esc(server.get("version")) if server.get("version")
+                  else '<span class="dim">unavailable</span>'))
+    if server.get("phase"):
+        pairs.append(("last log phase", esc(server["phase"])))
+    body = kv_table(pairs)
+    if not up:
+        miss = "".join(f"<li>{esc(m)}</li>" for m in d["missing"])
+        body += ('<div class="note" style="margin-top:10px">The server '
+                 'is not answering. Everything above is the last known '
+                 'state from the probe and the logs, not a live reading.'
+                 f'<ul class="missing">{miss}</ul></div>')
+    return body
+
+def render_versions(d):
+    probe = d["probe"]
+    pairs = [("plugin", esc(d["pluginVersion"] or "unknown")),
+             ("tesserax binary", esc(probe.get("binary") or
+                                     "not on PATH")),
+             ("tesserax build", esc(probe.get("version")) if
+              probe.get("version") else
+              '<span class="dim">unavailable</span>')]
+    upd = d["updates"]
+    if upd is None:
+        pairs.append(("update check",
+                      '<span class="dim">not checked this render '
+                      '(check failed or timed out)</span>'))
+    else:
+        for side in ("plugin", "tessera"):
+            s = upd.get(side) or {}
+            cur, lat = s.get("current"), s.get("latest")
+            if not s.get("checked"):
+                val = (f'{esc(cur or "unknown")} '
+                       '<span class="dim">(latest not checked)</span>')
+            elif s.get("updateAvailable"):
+                val = (f'{esc(cur)} <span class="badge gold">update: '
+                       f'{esc(lat)}</span>')
+            else:
+                val = f'{esc(cur)} <span class="dim">(current)</span>'
+            pairs.append((f"{side} updates", val))
+    return kv_table(pairs)
+
+def render_performance(d):
+    http = d["serverHttp"]
+    if not http["metricsAvailable"]:
+        return ('<div class="note">Unavailable: the server did not '
+                'answer /metrics at render time. No metrics are shown '
+                'rather than stale or invented ones.</div>')
+    rows = http["metrics"]
+    if not rows:
+        return ('<div class="note">The server answered /metrics with '
+                'no parseable metric lines.</div>')
+    out = [f'<p class="dim" style="margin-top:0">{len(rows)} metric '
+           f'series, {fmt_num(http["metricsRawBytes"])} of Prometheus '
+           'text, parsed as returned.</p>']
+    out.append('<table class="metrics"><tr><th>metric</th>'
+               '<th>labels</th><th style="text-align:right">value</th>'
+               '</tr>')
+    for r in rows:
+        out.append(f'<tr><td class="n">{esc(r["name"])}</td>'
+                   f'<td class="l">{esc(r["labels"])}</td>'
+                   f'<td class="v">{esc(fmt_num(r["value"]))}</td></tr>')
+    out.append("</table>")
+    return "".join(out)
+
+def sparkline(points, w=240, h=44):
+    """Inline SVG polyline for one series group. No external assets."""
+    vals = [p["value"] for p in points if isinstance(p.get("value"),
+                                                    (int, float))]
+    if not vals:
+        return ""
+    if len(vals) == 1:
+        return (f'<svg width="{w}" height="{h}" role="img">'
+                f'<circle cx="{w//2}" cy="{h//2}" r="3.5" '
+                f'fill="#C9A227"/></svg>')
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    step = w / (len(vals) - 1)
+    pts = " ".join(
+        f"{i*step:.1f},{h - 4 - (v - lo) / span * (h - 8):.1f}"
+        for i, v in enumerate(vals))
+    return (f'<svg width="{w}" height="{h}" role="img">'
+            f'<polyline points="{pts}" fill="none" stroke="#8fa398" '
+            f'stroke-width="1.5"/></svg>')
+
+def render_history(d):
+    perf = d["perf"]
+    if not perf["available"]:
+        return ('<div class="note">The performance history database '
+                'is not wired on this machine yet: bin/tessera-perf '
+                'was not found when this page rendered. Until it '
+                'lands, history lives in the serve log and harness '
+                'memory sections below. This section starts reading '
+                'the database automatically once the CLI exists; '
+                'nothing here is backfilled or estimated.</div>')
+    out = ['<p class="dim" style="margin-top:0">Source: '
+           'bin/tessera-perf (SQLite perf.db). Groups are build x '
+           'model x machine; machines are never averaged together.'
+           '</p>']
+    any_rows = False
+    for metric, rows in (perf["series"] or {}).items():
+        if not rows:
+            continue
+        any_rows = True
+        groups = {}
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            key = (r.get("build") or "unknown build",
+                   r.get("model") or "unknown model",
+                   r.get("machine") or "unknown machine")
+            groups.setdefault(key, []).append(r)
+        out.append(f'<h3 style="margin:14px 0 6px;font-size:13px">'
+                   f'{esc(metric)}</h3>')
+        out.append('<table><tr><th>build</th><th>model</th>'
+                   '<th>machine</th><th>trend</th><th>last</th>'
+                   '<th>min</th><th>max</th><th>n</th></tr>')
+        for key in sorted(groups.keys()):
+            pts = sorted(groups[key],
+                         key=lambda r: str(r.get("ts") or ""))
+            vals = [p["value"] for p in pts
+                    if isinstance(p.get("value"), (int, float))]
+            if not vals:
+                continue
+            out.append(
+                f'<tr><td class="v">{esc(key[0])}</td>'
+                f'<td class="v">{esc(key[1])}</td>'
+                f'<td class="v">{esc(key[2])}</td>'
+                f'<td>{sparkline(pts)}</td>'
+                f'<td class="v">{esc(fmt_num(vals[-1]))}</td>'
+                f'<td class="v">{esc(fmt_num(min(vals)))}</td>'
+                f'<td class="v">{esc(fmt_num(max(vals)))}</td>'
+                f'<td class="v">{len(vals)}</td></tr>')
+        out.append("</table>")
+    if not any_rows:
+        out.append('<div class="note">tessera-perf answered, but no '
+                   'series rows exist yet for ready_s or '
+                   'ask_latency_s.</div>')
+    comp = perf.get("compare")
+    if comp is not None:
+        out.append('<h3 style="margin:16px 0 6px;font-size:13px">'
+                   'tessera-perf compare</h3>')
+        if isinstance(comp, (dict, list)):
+            rows = flatten(comp)
+            out.append(kv_table(rows[:80]) if rows else
+                       '<div class="note">compare returned no '
+                       'readable fields.</div>')
+        else:
+            out.append(f'<pre class="log">{esc(comp)}</pre>')
+    return "".join(out)
+
+def render_fit(d):
+    size = d["probe"].get("size")
+    if size is None:
+        return ('<div class="note">Unavailable: no size reading this '
+                'render. tessera-probe runs <span class="mono">'
+                'tesserax size</span> only when the binary answers; '
+                'without it there is no fit verdict to show.</div>')
+    rows = flatten(size)
+    if not rows:
+        return ('<div class="note">The size reading came back empty.'
+                '</div>')
+    return kv_table(rows[:60])
+
+def render_machine(d):
+    host = d["probe"].get("host") or {}
+    cpu = host.get("cpu") or {}
+    pairs = [("cpu", esc(cpu.get("model") or "unknown")),
+             ("cores", esc(fmt_num(cpu.get("cores")))),
+             ("disk free (home)",
+              f'{esc(fmt_num(host.get("diskFreeBytes")))} '
+              f'<span class="dim">({esc(fmt_bytes(host.get("diskFreeBytes") or 0))})</span>')]
+    gpu = host.get("gpu")
+    if gpu:
+        pairs.append(("gpu", esc(gpu.get("name"))))
+        pairs.append(("gpu memory",
+                      f'{esc(fmt_bytes(gpu.get("usedBytes") or 0))} of '
+                      f'{esc(fmt_bytes(gpu.get("totalBytes") or 0))} used'))
+        pairs.append(("gpu driver", esc(gpu.get("driver"))))
+        if gpu.get("tempC") is not None:
+            pairs.append(("gpu temp", f'{esc(fmt_num(gpu["tempC"]))} C'))
+        if gpu.get("utilPct") is not None:
+            pairs.append(("gpu util", f'{esc(fmt_num(gpu["utilPct"]))} %'))
+    else:
+        pairs.append(("gpu", '<span class="dim">no NVIDIA reading '
+                      '(nvidia-smi absent or no GPU)</span>'))
+    deps = d["probe"].get("deps") or {}
+    pairs.append(("bun", esc(deps.get("bun") or "not found")))
+    pairs.append(("cuda toolkit", "present" if deps.get("cudaToolkit")
+                  else "absent"))
+    pairs.append(("nvrtc", "present" if deps.get("nvrtc") else "absent"))
+    return kv_table(pairs)
+
+def render_log(d):
+    lines = d["serveLogTail"]
+    if not lines:
+        return ('<div class="note">No serve log at '
+                f'{esc(os.path.join(STATE_DIR, "serve.log"))}.</div>')
+    return f'<pre class="log">{esc(chr(10).join(lines))}</pre>'
+
+def render_mem(d):
+    rows = d["memTail"]
+    if not rows:
+        return ('<div class="note">No harness memory records yet '
+                '(mem.jsonl is empty or absent).</div>')
+    out = ['<table><tr><th>time</th><th>kind</th><th>summary</th>'
+           '</tr>']
+    for r in rows:
+        out.append(f'<tr><td class="v">{esc(r.get("ts"))}</td>'
+                   f'<td class="v">{esc(r.get("kind"))}</td>'
+                   f'<td>{esc(r.get("summary"))}</td></tr>')
+    out.append("</table>")
+    return "".join(out)
+
+def render(d):
+    with open(TEMPLATE, "r", encoding="utf-8") as f:
+        page = f.read()
+    up = bool((d["probe"].get("server") or {}).get("up"))
+    slots = {
+        "hex": ('<span class="hex live"><i></i></span>' if up
+                else '<span class="hex"><i></i></span>'),
+        "generated-at": esc(d["generatedAt"]),
+        "state-pill": (f'<span class="pill live">SERVER LIVE</span>'
+                       if up else
+                       '<span class="pill down">SERVER DOWN</span>'),
+        "server": render_server(d),
+        "versions": render_versions(d),
+        "performance": render_performance(d),
+        "history": render_history(d),
+        "fit": render_fit(d),
+        "machine": render_machine(d),
+        "log": render_log(d),
+        "mem": render_mem(d),
+        "footer": (
+            'Rendered by <span class="mono">bin/tessera-dashboard'
+            '</span> from local surfaces only: tessera-probe, the '
+            'server HTTP API, serve.log, mem.jsonl'
+            + (', tessera-perf' if d["perf"]["available"] else '')
+            + '. Snapshot schema <span class="mono">' + SCHEMA +
+            '</span>. Gold marks live state only. Nothing on this '
+            'page is estimated; unavailable readings are labelled '
+            'unavailable.'),
+    }
+    for name, content in slots.items():
+        page = page.replace(f"<!--SLOT:{name}-->", content)
+    return page
+
+# ---------------------------------------------------------------- modes
+
+def mode_print():
+    sys.stdout.write(render(collect()))
+
+def mode_snapshot(out_arg):
+    d = collect()
+    page = render(d)
+    if out_arg and out_arg.endswith(".html"):
+        html_path = out_arg
+        json_path = os.path.join(os.path.dirname(out_arg) or ".",
+                                 "dashboard.json")
+    elif out_arg:
+        os.makedirs(out_arg, exist_ok=True)
+        html_path = os.path.join(out_arg, "dashboard.html")
+        json_path = os.path.join(out_arg, "dashboard.json")
+    else:
+        outdir = os.path.join(STATE_DIR, "dashboard")
+        os.makedirs(outdir, exist_ok=True)
+        html_path = os.path.join(outdir, "dashboard.html")
+        json_path = os.path.join(outdir, "dashboard.json")
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(page)
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"tessera-dashboard: wrote {html_path}")
+    print(f"tessera-dashboard: wrote {json_path}")
+
+def mode_serve(port):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code, ctype, body):
+            data = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                self._send(200, "text/html; charset=utf-8",
+                           render(collect(allow_update_cache=True)))
+            elif self.path == "/dashboard.json":
+                self._send(200, "application/json",
+                           json.dumps(collect(allow_update_cache=True),
+                                      indent=2, sort_keys=True))
+            else:
+                self._send(404, "text/plain", "not found\n")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"tessera-dashboard: serving on http://127.0.0.1:{port}/ "
+          "(loopback only, Ctrl-C to stop)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+def mode_open(port):
+    url = "http://127.0.0.1:%d/" % port
+    def answering():
+        try:
+            urllib.request.urlopen(url, timeout=1)
+            return True
+        except Exception:
+            return False
+    if not answering():
+        state = os.environ.get("TESSERA_DASH_STATE_DIR", ".")
+        log = open(os.path.join(state, "dashboard.log"), "ab")
+        subprocess.Popen([sys.argv[0], "serve", "--port", str(port)],
+                         stdout=log, stderr=log, start_new_session=True)
+        for _ in range(30):
+            if answering():
+                break
+            time.sleep(0.2)
+    subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+    print("dashboard: %s" % url)
+
+def main(argv):
+    mode = argv[0] if argv else "print"
+    rest = argv[1:]
+    if mode == "print":
+        mode_print()
+    elif mode == "snapshot":
+        out = None
+        if "--out" in rest:
+            out = rest[rest.index("--out") + 1]
+        mode_snapshot(out)
+    elif mode == "serve":
+        port = 8787
+        if "--port" in rest:
+            port = int(rest[rest.index("--port") + 1])
+        mode_serve(port)
+    elif mode == "open":
+        port = 8787
+        if "--port" in rest:
+            port = int(rest[rest.index("--port") + 1])
+        mode_open(port)
+    else:
+        sys.stderr.write("usage: tessera-dashboard print | "
+                         "snapshot [--out PATH] | serve [--port N] | "
+                         "open [--port N]\n")
+        return 2
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+PYEOF

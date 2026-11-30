@@ -1,4 +1,5 @@
 #!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 # somacomarchy.tessera self-update: the Update button does ALL of
 # the CLI, end to end (founder directive 2026-11-29 — no terminal
@@ -33,6 +34,14 @@ full=0
 say() {
   echo "plugin-update: $1" | systemd-cat -t plugin-update 2>/dev/null || true
   echo "plugin-update: $1"
+}
+
+# Best-effort durable log line (bin/tessera-log); never blocks the update.
+log_event() {
+  local logger="$(dirname "$0")/tessera-log"
+  if [[ -x $logger ]]; then
+    "$logger" plugin-update "$1" >/dev/null 2>&1 || true
+  fi
 }
 
 version_of() {
@@ -113,6 +122,7 @@ else
     say "reinstalled: plugin at ${after:-unknown version} (the update path was stuck; the carry-in was used)"
   else
     say "plugin update AND the remove + re-add fallback both failed — see $log_file"
+    log_event "fail — update and remove + re-add fallback both failed"
     exit 0
   fi
 fi
@@ -122,9 +132,11 @@ fi
 if [[ $changed -eq 1 ]]; then
   summary="$(IFS='; '; echo "${notes[*]}")"
   say "done: $summary — restarting the shell in 2s to load it; re-summon the panel after"
+  log_event "applied — $summary"
   setsid nohup bash -c 'sleep 2; omarchy restart shell' >/dev/null 2>&1 &
 else
   say "nothing to restart: no changes were applied"
+  log_event "skipped — no changes applied (plugin ${after:-${before:-unknown}})"
 fi
 
 exit 0

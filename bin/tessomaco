@@ -30,6 +30,7 @@
 #
 # Install: the panel's "Install tessomaco command" button, or run
 # `bin/tessomaco link` once from the plugin directory.
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
 bin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"

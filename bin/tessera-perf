@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+# somacomarchy.tessera perf DB: history for the local tessera server.
+#
+# tesserax exposes only instantaneous surfaces (GET /metrics is a
+# Prometheus snapshot, /version a moment) — nothing anywhere keeps
+# history, and the plugin's mem.jsonl covers memory fit only. This
+# tool is the missing ledger: serves, asks, and metric samples in a
+# plaintext SQLite DB (estate posture, SOM-DOC-10121: plaintext
+# SQLite default, UUIDs are keys), so operation can be compared
+# between models and performance diffs graphed across builds.
+#
+# Honesty contract, same as the probe's:
+#   - a row records only what was actually observed; a down server
+#     still gets a sample row, with server_up=0 and no metrics.
+#   - every event row carries a `source` grade: exercised (measured
+#     by this plugin on this machine) or reported (carried in from
+#     another machine's session log). Rows from different machines
+#     are never averaged together — compare groups by machine.
+#   - every mean prints beside its n. No naked quotients.
+#
+# Usage:
+#   tessera-perf init
+#   tessera-perf sample
+#   tessera-perf record-serve --model <id> --backend <b> --ready-s <n> --build <ver>
+#   tessera-perf record-ask --model <id> --latency-s <n> --ok|--timeout --build <ver>
+#   tessera-perf compare [--model <id>]
+#   tessera-perf series <metric>
+#
+# Design: docs/PERF-DB.md (SOM-DOC-10966).
+
+import argparse
+import json
+import os
+import re
+import socket
+import sqlite3
+import subprocess
+import sys
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
+    "omarchy", "tessera")
+DB_PATH = os.path.join(STATE_DIR, "perf.db")
+PORT_FILE = os.path.join(STATE_DIR, "port")
+BIN_DIR = os.path.dirname(os.path.abspath(__file__))
+PROBE = os.path.join(BIN_DIR, "tessera-probe")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS builds (
+  id       TEXT PRIMARY KEY,
+  version  TEXT NOT NULL,
+  commit_sha   TEXT,
+  platform TEXT,
+  features TEXT,
+  UNIQUE (version, commit_sha, platform)
+);
+CREATE TABLE IF NOT EXISTS machines (
+  id       TEXT PRIMARY KEY,
+  hostname TEXT,
+  note     TEXT
+);
+CREATE TABLE IF NOT EXISTS models (
+  id       TEXT PRIMARY KEY,
+  revision TEXT,
+  path     TEXT
+);
+CREATE TABLE IF NOT EXISTS serves (
+  id         TEXT PRIMARY KEY,
+  ts         TEXT NOT NULL,
+  build_id   TEXT REFERENCES builds (id),
+  model_id   TEXT REFERENCES models (id),
+  machine_id TEXT REFERENCES machines (id),
+  backend    TEXT,
+  ready_s    REAL,
+  source     TEXT NOT NULL DEFAULT 'exercised'
+);
+CREATE TABLE IF NOT EXISTS asks (
+  id               TEXT PRIMARY KEY,
+  ts               TEXT NOT NULL,
+  build_id         TEXT REFERENCES builds (id),
+  model_id         TEXT REFERENCES models (id),
+  machine_id       TEXT REFERENCES machines (id),
+  latency_s        REAL,
+  ok               INTEGER NOT NULL,
+  prompt_chars     INTEGER,
+  completion_tokens INTEGER,
+  source           TEXT NOT NULL DEFAULT 'exercised'
+);
+CREATE TABLE IF NOT EXISTS samples (
+  id           TEXT PRIMARY KEY,
+  ts           TEXT NOT NULL,
+  build_id     TEXT REFERENCES builds (id),
+  model_id     TEXT REFERENCES models (id),
+  machine_id   TEXT REFERENCES machines (id),
+  server_up    INTEGER NOT NULL,
+  metrics_json TEXT,
+  source       TEXT NOT NULL DEFAULT 'exercised'
+);
+CREATE INDEX IF NOT EXISTS idx_serves_ts ON serves (ts);
+CREATE INDEX IF NOT EXISTS idx_asks_ts ON asks (ts);
+CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples (ts);
+"""
+
+VERSION_RE = re.compile(
+    r"tesserax\s+(\S+)(?:\s+commit=(\S+))?(?:\s+platform=(\S+))?"
+    r"(?:\s+features=(\S+))?")
+PROM_RE = re.compile(
+    r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+"
+    r"([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?|NaN|\+Inf|-Inf)$")
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def connect():
+    os.makedirs(STATE_DIR, exist_ok=True)
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
+    return db
+
+
+def this_machine(db, note=None):
+    host = socket.gethostname()
+    row = db.execute("SELECT id FROM machines WHERE id = ?", (host,)).fetchone()
+    if row is None:
+        db.execute("INSERT INTO machines (id, hostname, note) VALUES (?, ?, ?)",
+                   (host, host, note))
+    elif note:
+        db.execute("UPDATE machines SET note = ? WHERE id = ?", (note, host))
+    return host
+
+
+def get_machine(db, machine_id, note=None):
+    row = db.execute("SELECT id FROM machines WHERE id = ?",
+                     (machine_id,)).fetchone()
+    if row is None:
+        db.execute("INSERT INTO machines (id, hostname, note) VALUES (?, ?, ?)",
+                   (machine_id, machine_id, note))
+    return machine_id
+
+
+def get_build(db, version, commit_sha=None, platform=None, features=None):
+    row = db.execute(
+        "SELECT id FROM builds WHERE version = ? AND commit_sha IS ? "
+        "AND platform IS ?", (version, commit_sha, platform)).fetchone()
+    if row is not None:
+        return row["id"]
+    bid = str(uuid.uuid4())
+    db.execute(
+        "INSERT INTO builds (id, version, commit_sha, platform, features) "
+        "VALUES (?, ?, ?, ?, ?)", (bid, version, commit_sha, platform, features))
+    return bid
+
+
+def parse_version_string(text):
+    """'tesserax 0.4.15 commit=abc platform=x86_64-linux features=cuda,rocm'
+    -> (version, commit, platform, features); bare '0.4.15' also parses."""
+    if not text:
+        return None
+    m = VERSION_RE.search(text)
+    if m:
+        return m.group(1), m.group(2), m.group(3), m.group(4)
+    tok = text.strip().split()
+    return (tok[0], None, None, None) if tok else None
+
+
+def get_model(db, model_id, revision=None, path=None):
+    if model_id is None:
+        return None
+    mid, rev, pth = model_id, revision, path
+    if "@" in mid and rev is None:
+        mid, rev = mid.rsplit("@", 1)
+    if mid.startswith("/") and pth is None:
+        pth = mid
+    row = db.execute("SELECT id FROM models WHERE id = ?", (mid,)).fetchone()
+    if row is None:
+        db.execute("INSERT INTO models (id, revision, path) VALUES (?, ?, ?)",
+                   (mid, rev, pth))
+    else:
+        db.execute(
+            "UPDATE models SET revision = COALESCE(revision, ?), "
+            "path = COALESCE(path, ?) WHERE id = ?", (rev, pth, mid))
+    return mid
+
+
+def fetch(url, timeout=3):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", "replace")
+    except Exception:
+        return None
+
+
+def parse_prometheus(text):
+    """Prometheus exposition text -> {metric_key: float}. Lines that do
+    not parse are skipped, never guessed at."""
+    out = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = PROM_RE.match(line)
+        if not m:
+            continue
+        name, labels, raw = m.groups()
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        out[name + (labels or "")] = value
+    return out
+
+
+def run_probe():
+    try:
+        proc = subprocess.run([PROBE], capture_output=True, text=True,
+                              timeout=60)
+        return json.loads(proc.stdout)
+    except Exception:
+        return None
+
+
+def cmd_init(args):
+    db = connect()
+    db.commit()
+    counts = {t: db.execute(f"SELECT COUNT(*) c FROM {t}").fetchone()["c"]
+              for t in ("builds", "machines", "models",
+                        "serves", "asks", "samples")}
+    print(f"perf db: {DB_PATH}")
+    print("rows: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+    db.close()
+    return 0
+
+
+def cmd_sample(args):
+    db = connect()
+    machine = this_machine(db)
+    probe = run_probe() or {}
+    server = probe.get("server") or {}
+    up = 1 if server.get("up") else 0
+
+    parsed = parse_version_string(probe.get("version") or "")
+    build_id = None
+    if parsed:
+        build_id = get_build(db, *parsed)
+    elif server.get("version"):
+        build_id = get_build(db, server["version"])
+
+    model_id = None
+    models = server.get("models") or []
+    if up and models:
+        model_id = get_model(db, models[0])
+
+    metrics = None
+    if up:
+        port = server.get("port")
+        if not port:
+            port = 8080
+            try:
+                with open(PORT_FILE) as fh:
+                    port = int(fh.read().strip())
+            except Exception:
+                pass
+        raw = fetch(f"http://127.0.0.1:{port}/metrics")
+        if raw is not None:
+            metrics = parse_prometheus(raw)
+
+    db.execute(
+        "INSERT INTO samples (id, ts, build_id, model_id, machine_id, "
+        "server_up, metrics_json, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), now_iso(), build_id, model_id, machine,
+         up, json.dumps(metrics) if metrics is not None else None,
+         "exercised"))
+    db.commit()
+    print(f"sample recorded: server_up={up} machine={machine} "
+          f"build={parsed[0] if parsed else None} model={model_id} "
+          f"metrics={len(metrics) if metrics is not None else 0}")
+    db.close()
+    return 0
+
+
+def _record_common(db, args):
+    machine = get_machine(db, args.machine or socket.gethostname(),
+                          note=args.machine_note)
+    build_id = get_build(db, args.build, args.commit_sha, args.platform,
+                         args.features)
+    model_id = get_model(db, args.model, args.model_revision, args.model_path)
+    return machine, build_id, model_id
+
+
+def cmd_record_serve(args):
+    db = connect()
+    machine, build_id, model_id = _record_common(db, args)
+    db.execute(
+        "INSERT INTO serves (id, ts, build_id, model_id, machine_id, "
+        "backend, ready_s, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), args.ts or now_iso(), build_id, model_id,
+         machine, args.backend, args.ready_s, args.source))
+    db.commit()
+    print(f"serve recorded: build={args.build} model={model_id} "
+          f"machine={machine} backend={args.backend} "
+          f"ready_s={args.ready_s} source={args.source}")
+    db.close()
+    return 0
+
+
+def cmd_record_ask(args):
+    db = connect()
+    machine, build_id, model_id = _record_common(db, args)
+    ok = 1 if args.ok else 0
+    db.execute(
+        "INSERT INTO asks (id, ts, build_id, model_id, machine_id, "
+        "latency_s, ok, prompt_chars, completion_tokens, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), args.ts or now_iso(), build_id, model_id,
+         machine, args.latency_s, ok, args.prompt_chars,
+         args.completion_tokens, args.source))
+    db.commit()
+    print(f"ask recorded: build={args.build} model={model_id} "
+          f"machine={machine} latency_s={args.latency_s} "
+          f"ok={ok} source={args.source}")
+    db.close()
+    return 0
+
+
+def _mean(vals):
+    vals = [v for v in vals if v is not None]
+    if not vals:
+        return None, 0
+    return sum(vals) / len(vals), len(vals)
+
+
+def cmd_compare(args):
+    db = connect()
+    where, params = "", []
+    if args.model:
+        where = "WHERE m.id = ?"
+        params.append(args.model)
+    rows = db.execute(f"""
+        SELECT b.version AS build, m.id AS model, mc.id AS machine,
+               (SELECT COUNT(*) FROM serves s
+                 WHERE s.build_id = b.id AND s.model_id = m.id
+                   AND s.machine_id = mc.id) AS serves_n,
+               (SELECT AVG(s.ready_s) FROM serves s
+                 WHERE s.build_id = b.id AND s.model_id = m.id
+                   AND s.machine_id = mc.id) AS ready_mean,
+               (SELECT COUNT(*) FROM asks a
+                 WHERE a.build_id = b.id AND a.model_id = m.id
+                   AND a.machine_id = mc.id) AS asks_n,
+               (SELECT COUNT(*) FROM asks a
+                 WHERE a.build_id = b.id AND a.model_id = m.id
+                   AND a.machine_id = mc.id AND a.ok = 1) AS asks_ok,
+               (SELECT AVG(a.latency_s) FROM asks a
+                 WHERE a.build_id = b.id AND a.model_id = m.id
+                   AND a.machine_id = mc.id AND a.ok = 1) AS lat_mean
+        FROM builds b
+        JOIN (SELECT DISTINCT build_id, model_id, machine_id FROM serves
+              UNION
+              SELECT DISTINCT build_id, model_id, machine_id FROM asks) x
+          ON x.build_id = b.id
+        LEFT JOIN models m ON m.id = x.model_id
+        LEFT JOIN machines mc ON mc.id = x.machine_id
+        {where}
+        ORDER BY b.version, m.id, mc.id
+    """, params).fetchall()
+    if not rows:
+        print("no serve/ask rows recorded yet")
+        db.close()
+        return 0
+    hdr = (f"{'build':<10} {'model':<28} {'machine':<14} {'serves':>6} "
+           f"{'ready_s mean (n)':>18} {'asks':>5} {'ok':>4} {'tout':>5} "
+           f"{'ask_lat_s mean (n ok)':>22}")
+    print(hdr)
+    print("-" * len(hdr))
+    for r in rows:
+        ready = (f"{r['ready_mean']:.2f} ({r['serves_n']})"
+                 if r["ready_mean"] is not None else "—")
+        lat = (f"{r['lat_mean']:.2f} ({r['asks_ok']})"
+               if r["lat_mean"] is not None else "—")
+        print(f"{r['build']:<10} {(r['model'] or '—'):<28} "
+              f"{(r['machine'] or '—'):<14} {r['serves_n']:>6} "
+              f"{ready:>18} {r['asks_n']:>5} {r['asks_ok']:>4} "
+              f"{r['asks_n'] - r['asks_ok']:>5} {lat:>22}")
+    print()
+    print("means print beside their n; ask latency is over ok asks only "
+          "(a timeout's wait is a cap, not a latency).")
+    print("rows from different machines are never averaged together.")
+    db.close()
+    return 0
+
+
+def cmd_series(args):
+    db = connect()
+    points = []
+    if args.metric == "ready_s":
+        rows = db.execute("""
+            SELECT s.ts AS ts, b.version AS build, s.model_id AS model,
+                   s.machine_id AS machine, s.ready_s AS value
+            FROM serves s LEFT JOIN builds b ON b.id = s.build_id
+            WHERE s.ready_s IS NOT NULL ORDER BY s.ts""").fetchall()
+        points = [dict(r) for r in rows]
+    elif args.metric == "ask_latency_s":
+        rows = db.execute("""
+            SELECT a.ts AS ts, b.version AS build, a.model_id AS model,
+                   a.machine_id AS machine, a.latency_s AS value
+            FROM asks a LEFT JOIN builds b ON b.id = a.build_id
+            WHERE a.ok = 1 AND a.latency_s IS NOT NULL
+            ORDER BY a.ts""").fetchall()
+        points = [dict(r) for r in rows]
+    else:
+        rows = db.execute("""
+            SELECT s.ts AS ts, b.version AS build, s.model_id AS model,
+                   s.machine_id AS machine, s.metrics_json AS mj
+            FROM samples s LEFT JOIN builds b ON b.id = s.build_id
+            WHERE s.metrics_json IS NOT NULL ORDER BY s.ts""").fetchall()
+        for r in rows:
+            try:
+                metrics = json.loads(r["mj"])
+            except Exception:
+                continue
+            value = None
+            if args.metric in metrics:
+                value = metrics[args.metric]
+            else:
+                for key, val in metrics.items():
+                    if key == args.metric or \
+                            key.split("{")[0] == args.metric:
+                        value = val
+                        break
+            if value is not None:
+                points.append({"ts": r["ts"], "build": r["build"],
+                               "model": r["model"],
+                               "machine": r["machine"], "value": value})
+    print(json.dumps(points, indent=2))
+    db.close()
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="tessera-perf",
+        description="Performance history DB for the somacomarchy.tessera "
+                    "plugin (docs/PERF-DB.md, SOM-DOC-10966).")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("init", help="create the DB (also auto-created)")
+    sub.add_parser("sample", help="probe + /metrics snapshot row")
+
+    def record_args(p, ask):
+        p.add_argument("--model", required=True)
+        p.add_argument("--build", required=True,
+                       help="tesserax version, e.g. 0.4.15")
+        p.add_argument("--commit_sha")
+        p.add_argument("--platform")
+        p.add_argument("--features")
+        p.add_argument("--machine", help="default: this hostname")
+        p.add_argument("--machine-note")
+        p.add_argument("--model-revision")
+        p.add_argument("--model-path")
+        p.add_argument("--source", default="exercised",
+                       choices=["exercised", "reported"])
+        p.add_argument("--ts", help="ISO 8601 UTC; default: now")
+
+    ps = sub.add_parser("record-serve", help="record one serve event")
+    record_args(ps, ask=False)
+    ps.add_argument("--backend", required=True)
+    ps.add_argument("--ready-s", type=float, required=True)
+
+    pa = sub.add_parser("record-ask", help="record one ask event")
+    record_args(pa, ask=True)
+    pa.add_argument("--latency-s", type=float, required=True)
+    grp = pa.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--ok", action="store_true")
+    grp.add_argument("--timeout", action="store_true")
+    pa.add_argument("--prompt-chars", type=int)
+    pa.add_argument("--completion-tokens", type=int)
+
+    pc = sub.add_parser("compare", help="build x model x machine table")
+    pc.add_argument("--model")
+
+    pr = sub.add_parser("series", help="JSON time series for one metric")
+    pr.add_argument("metric",
+                    help="ready_s | ask_latency_s | a /metrics counter name")
+
+    args = ap.parse_args(argv)
+    return {"init": cmd_init, "sample": cmd_sample,
+            "record-serve": cmd_record_serve, "record-ask": cmd_record_ask,
+            "compare": cmd_compare, "series": cmd_series}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
