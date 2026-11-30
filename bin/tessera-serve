@@ -37,6 +37,14 @@ say() {
   echo "tessera-serve: $1"
 }
 
+# Best-effort memory record (bin/tessera-mem); never blocks serving.
+mem_record() {
+  local mem="$(dirname "$0")/tessera-mem"
+  if [[ -x $mem ]]; then
+    "$mem" add "$@" >/dev/null 2>&1 || true
+  fi
+}
+
 alive_pid() {
   local p=""
   if [[ -f $pid_file ]]; then
@@ -71,6 +79,7 @@ case "${1:-}" in
       >> "$log_file" 2>&1 &
     echo $! > "$pid_file"
     say "starting tessera server, recipe $recipe, backend $backend (pid $!, log $log_file)"
+    mem_record serve-start "started $recipe (backend $backend)"
     ;;
   stop)
     if p="$(alive_pid)"; then
@@ -81,6 +90,7 @@ case "${1:-}" in
       done
       kill -9 "$p" 2>/dev/null || true
       say "server stopped (pid $p)"
+      mem_record serve-stop "stopped server (pid $p)"
     else
       say "no plugin-started server running"
     fi

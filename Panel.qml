@@ -57,6 +57,7 @@ Item {
 
   readonly property string updateCheckPath: pluginDir + "bin/tessera-update-check"
   readonly property string pluginUpdatePath: pluginDir + "bin/plugin-update"
+  readonly property string tessomacoPath: pluginDir + "bin/tessomaco"
 
   // Last update-check result (bin/tessera-update-check JSON) or null.
   property var updateInfo: null
@@ -188,6 +189,17 @@ Item {
     }
   }
 
+  Process {
+    id: tessomacoProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.notice = String(text || "").trim()
+      }
+    }
+  }
+
   function installCuda() {
     if (depsProcess.running) return
     root.notice = "opening a terminal for the CUDA toolkit install…"
@@ -264,6 +276,20 @@ Item {
     root.notice = "updating the plugin…"
     pluginUpdateProcess.command = [pluginUpdatePath]
     pluginUpdateProcess.running = true
+  }
+
+  function linkTessomaco() {
+    if (tessomacoProcess.running) return
+    tessomacoProcess.command = [tessomacoPath, "link"]
+    tessomacoProcess.running = true
+  }
+
+  function copyMcpConfig() {
+    var snippet = "{\n  \"mcpServers\": {\n    \"tessera\": {\n"
+      + "      \"command\": \"" + probe.binaryPath + "\",\n"
+      + "      \"args\": [\"mcp\"]\n    }\n  }\n}"
+    Quickshell.execDetached(["wl-copy", snippet])
+    root.notice = "MCP config copied (via wl-copy) — paste it into your MCP client's config."
   }
 
   FloatingWindow {
@@ -719,6 +745,120 @@ Item {
             color: Qt.darker(Color.foreground, 1.5)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
+          }
+        }
+      }
+
+      GroupBox {
+        Layout.fillWidth: true
+        title: "MCP"
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(8)
+
+          Text {
+            Layout.fillWidth: true
+            text: "Tessera ships its own MCP front end — `tesserax mcp` serves its commands and tasks as MCP tools over stdio. This panel does not use it (the panel drives the CLI + HTTP API), but any MCP client can drive Tessera directly with this config:"
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+
+          Text {
+            Layout.fillWidth: true
+            text: "{\n  \"mcpServers\": {\n    \"tessera\": {\n      \"command\": \"" + probe.binaryPath + "\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
+            color: Qt.darker(Color.foreground, 1.5)
+            font.family: "monospace"
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WrapAnywhere
+          }
+
+          Button {
+            text: "Copy MCP config"
+            onClicked: root.copyMcpConfig()
+          }
+        }
+      }
+
+      GroupBox {
+        Layout.fillWidth: true
+        title: "Memory"
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(8)
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.memTailText !== ""
+            text: probe.memTailText
+            color: Color.foreground
+            font.family: "monospace"
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WrapAnywhere
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.memTailText === ""
+            text: "No records yet — asks, starts, stops, installs and updates land here as they happen."
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+
+          Text {
+            Layout.fillWidth: true
+            text: "An append-only local log keyed by provisional IMBUUIDs (bin/tessera-mem). Local only; the IDs key this log and claim no registry authority."
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+        }
+      }
+
+      GroupBox {
+        Layout.fillWidth: true
+        title: "About this bridge"
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(8)
+
+          Image {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 300
+            source: Qt.resolvedUrl("assets/plate.png")
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+          }
+
+          Text {
+            Layout.fillWidth: true
+            text: "Architecture plate SOM-DOC-10954, drawn at v0.1.0: the seat law and the seam it draws are unchanged; its status footers predate the live proofs recorded in the README. Full interactive plate + motion live in the repo's infographic/ folder."
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+
+            Button {
+              text: "Install tessomaco command"
+              enabled: !tessomacoProcess.running
+              onClicked: root.linkTessomaco()
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: "Symlinks `tessomaco` into ~/.local/bin — the whole panel as a terminal harness (status, start, ask, update, log, mem, doctor)."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
           }
         }
       }

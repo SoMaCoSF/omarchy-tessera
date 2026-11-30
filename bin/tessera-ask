@@ -6,11 +6,21 @@
 # Prints the assistant's reply text on stdout (plain text, no JSON).
 # The model name is read from GET /v1/models — the panel never invents
 # one. Non-streaming: tessera serves POST /v1/chat/completions in the
-# OpenAI shape; the reply is choices[0].message.content.
+# OpenAI shape. Every failure mode prints its real reason on stdout —
+# the panel's reply area is the error surface, so nothing fails
+# silently here.
 
 port="${1:-8080}"
 shift || true
 prompt="$*"
+
+# Best-effort memory record (bin/tessera-mem); never blocks the ask.
+mem_record() {
+  local mem="$(dirname "$0")/tessera-mem"
+  if [[ -x $mem ]]; then
+    "$mem" add "$@" >/dev/null 2>&1 || true
+  fi
+}
 
 if [[ -z $prompt ]]; then
   echo "tessera-ask: empty prompt"
@@ -29,14 +39,44 @@ if [[ -z $model ]]; then
 fi
 
 body="$(jq -n --arg model "$model" --arg content "$prompt" \
-  '{model: $model, messages: [{role: "user", content: $content}]}')"
+  '{model: $model, messages: [{role: "user", content: $content}],
+    max_tokens: 2048}')"
 
-reply="$(curl -sf -m 300 -X POST "http://127.0.0.1:$port/v1/chat/completions" \
-  -H 'Content-Type: application/json' -d "$body" 2>/dev/null \
-  | jq -r '.choices[0].message.content // .error.message // ""' 2>/dev/null || echo '')"
+# Capture body and HTTP status separately: a silent -f failure was
+# the first version's blind spot — the panel showed "asking…" and
+# then nothing, with the server's actual answer thrown away.
+resp="$(curl -s -m 600 -w $'\n%{http_code}' -X POST \
+  "http://127.0.0.1:$port/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d "$body" 2>/dev/null || echo '')"
+code="${resp##*$'\n'}"
+payload="${resp%$'\n'*}"
+
+if [[ $code != "200" ]]; then
+  detail="$(printf '%s' "$payload" | jq -r '.error.message // ""' 2>/dev/null || echo '')"
+  if [[ -z $detail ]]; then detail="$(printf '%s' "$payload" | head -c 200)"; fi
+  echo "tessera-ask: server answered HTTP ${code:-none} — ${detail:-no body}"
+  exit 0
+fi
+
+# Tessera's chat shape (answer.rs at the pin): the visible reply is
+# choices[0].message.content, the reasoning trace sits beside it in
+# message.reasoning_content, and content can be null when the reply
+# was all reasoning. Fall back in that order, then to the plain
+# completions shape (choices[0].text).
+reply="$(printf '%s' "$payload" | jq -r \
+  '.choices[0].message.content // .choices[0].message.reasoning_content
+   // .choices[0].text // ""' 2>/dev/null || echo '')"
+finish="$(printf '%s' "$payload" | jq -r \
+  '.choices[0].finish_reason // ""' 2>/dev/null || echo '')"
 
 if [[ -z $reply ]]; then
-  echo "tessera-ask: the server returned no reply (see ~/.local/state/omarchy/tessera/serve.log if the plugin started it)"
+  echo "tessera-ask: empty reply (finish_reason: ${finish:-unknown}) — if it says length, the generation budget was spent inside the model's reasoning; ask again or ask something narrower"
+  mem_record ask "ask · $model — empty reply (finish_reason: ${finish:-unknown})" \
+    "$(jq -n --arg m "$model" --arg p "${prompt:0:240}" \
+       '{model: $m, prompt: $p, reply: null}' 2>/dev/null || echo '{}')"
   exit 0
 fi
 printf '%s\n' "$reply"
+mem_record ask "ask · $model — ${prompt:0:120}" \
+  "$(jq -n --arg m "$model" --arg p "${prompt:0:240}" --arg r "${reply:0:400}" \
+     '{model: $m, prompt: $p, reply: $r}' 2>/dev/null || echo '{}')"

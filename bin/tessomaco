@@ -1,0 +1,109 @@
+#!/bin/bash
+
+# tessomaco: the somacomarchy.tessera plugin as a terminal harness.
+# Every subcommand is a thin call over the same bin/ scripts the
+# panel drives, so the terminal and the panel can never disagree
+# about state — both read the probe, both act through the guards.
+#
+#   tessomaco status          probe summary (state, model, machine)
+#   tessomaco doctor          status + dependency facts (bun, CUDA)
+#   tessomaco start [recipe] [backend]   backend: auto|gpu|cpu
+#   tessomaco stop
+#   tessomaco ask <prompt...> one question to the loaded model
+#   tessomaco log [n]         tail the serve log
+#   tessomaco mem [n]         the IMBUUID-keyed memory tail
+#   tessomaco update-check    plugin + tesserax update check (JSON)
+#   tessomaco update          update this plugin (shell mechanism)
+#   tessomaco install         install/update tesserax (official)
+#   tessomaco deps cuda|bun   dependency installs (terminal + sudo)
+#   tessomaco infomarchy      install Infomarchy if missing
+#   tessomaco open            summon the panel
+#   tessomaco mcp-config      print the MCP client config for Tessera
+#   tessomaco link            symlink ~/.local/bin/tessomaco here
+#   tessomaco version         plugin version
+#
+# Install: the panel's "Install tessomaco command" button, or run
+# `bin/tessomaco link` once from the plugin directory.
+
+bin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+
+cmd="${1:-}"
+shift || true
+
+case "$cmd" in
+  status|doctor)
+    "$bin_dir/tessera-probe" | jq -r --arg mode "$cmd" '
+      "state: \(if .binary == null then "tesserax missing"
+                elif .server.up then "serving on 127.0.0.1:\(.server.port)"
+                else "stopped" end)",
+      (if .version then "binary: \(.version)" else empty end),
+      (if (.server.models | length) > 0 then "models: \(.server.models | join(", "))" else empty end),
+      (if .host.gpu then "gpu: \(.host.gpu.name) — \(((.host.gpu.usedBytes / 1073741824) * 10 | round / 10)) of \(((.host.gpu.totalBytes / 1073741824) * 10 | round / 10)) GB VRAM" else "gpu: no nvidia-smi reading" end),
+      (if .size then "fit: needs \(((.size.need / 1073741824) * 10 | round / 10)) GB — \(if .size.fits then "fits" else "DOES NOT FIT" end)" else empty end),
+      (if $mode == "doctor" then
+        "bun: \(.deps.bun // "MISSING (Infomarchy collector needs it)")",
+        "cuda toolkit: \(if .deps.cudaToolkit then "present (NVRTC found)" else "missing (GPU serving needs it; CPU works)" end)",
+        "infomarchy: \(if .infomarchy.installed then "installed \(.infomarchy.version // "")" else "not installed" end)"
+       else empty end)'
+    ;;
+  start)
+    exec "$bin_dir/tessera-serve" start "${1:-qwen3-0.6b}" "${2:-auto}"
+    ;;
+  stop)
+    exec "$bin_dir/tessera-serve" stop
+    ;;
+  ask)
+    port="$("$bin_dir/tessera-probe" | jq -r '.server.port // 8080')"
+    exec "$bin_dir/tessera-ask" "$port" "$*"
+    ;;
+  log)
+    tail -n "${1:-20}" "$state_dir/serve.log" 2>/dev/null \
+      || echo "tessomaco: no serve log yet ($state_dir/serve.log)"
+    ;;
+  mem)
+    exec "$bin_dir/tessera-mem" tail "${1:-8}"
+    ;;
+  update-check)
+    exec "$bin_dir/tessera-update-check"
+    ;;
+  update)
+    exec "$bin_dir/plugin-update"
+    ;;
+  install)
+    exec "$bin_dir/tessera-install"
+    ;;
+  deps)
+    exec "$bin_dir/tessera-deps" "${1:-}"
+    ;;
+  infomarchy)
+    exec "$bin_dir/infomarchy-install"
+    ;;
+  open)
+    exec omarchy-shell shell toggle somacomarchy.tessera '{}'
+    ;;
+  mcp-config)
+    bin_path="$(command -v tesserax || echo tesserax)"
+    jq -n --arg cmd "$bin_path" \
+      '{mcpServers: {tessera: {command: $cmd, args: ["mcp"]}}}'
+    echo "# Tessera's MCP front end serves its commands and tasks as" >&2
+    echo "# MCP tools over stdio. The panel does not use it; any MCP" >&2
+    echo "# client can drive Tessera directly with the config above." >&2
+    ;;
+  link)
+    target="${XDG_BIN_HOME:-$HOME/.local/bin}"
+    mkdir -p "$target"
+    ln -sf "$bin_dir/tessomaco" "$target/tessomaco"
+    echo "tessomaco: linked $target/tessomaco -> $bin_dir/tessomaco"
+    ;;
+  version)
+    jq -r '"somacomarchy.tessera \(.version)"' "$bin_dir/../manifest.json"
+    ;;
+  ""|-h|--help|help)
+    sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    ;;
+  *)
+    echo "tessomaco: unknown command '$cmd' — try: tessomaco help" >&2
+    exit 2
+    ;;
+esac

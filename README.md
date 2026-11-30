@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.5.0, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.5.0 is a local build until pushed). Honest state, in the open:
+**v0.6.0, 2026-11-29** (v0.1.0 was the initial build, same day;
+0.6.0 is a local build until pushed). Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -58,6 +58,16 @@
   shell's own plugin update; the Server group shows the serve log
   tail and start phase while a start is in flight; the Ask box can
   attach the panel's machine readings to the prompt.
+- **v0.6.0 (VM-verified, device check pending):** the **Ask fix**
+  (the first version could return nothing silently — Tessera parks
+  reasoning in `message.reasoning_content` and can return null
+  content; errors now print their real reason), the **tessomaco**
+  terminal harness (the whole panel as one CLI), an **MCP** group
+  (Tessera's own `tesserax mcp` front end, offered as client config
+  — the panel itself drives CLI + HTTP), a **Memory** group (an
+  append-only local log of the harness's acts under provisional
+  IMBUUIDs), and the architecture plate displayed in the panel's
+  About group.
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -210,6 +220,61 @@ wrapper around that act:
 - Updating does not disturb a running server: the loaded process
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
+
+## The Ask fix: no more silent nothings
+
+The first version of `bin/tessera-ask` used `curl -sf` and one jq
+path (`choices[0].message.content`). On the founder's box an Ask
+visibly returned nothing: Tessera's chat shape (read from
+`frontend/serve/src/answer.rs` at the pin) parks the reasoning trace
+in `message.reasoning_content` and can return `content: null`, and
+`-sf` discarded any HTTP error body entirely. The rewrite captures
+status and body separately, falls back content →
+reasoning_content → completions `text`, sends a 2048-token budget,
+and prints the real reason for every failure (HTTP code + the
+server's error message, or the `finish_reason` when a reply comes
+back empty). All four shapes are exercised against a stub server.
+
+## tessomaco: the panel as a terminal harness
+
+`bin/tessomaco` exposes the whole plugin on the command line —
+status, doctor, start/stop, ask, log, mem, update-check, update,
+install, deps, infomarchy, open, mcp-config, version — dispatching
+to the same `bin/` scripts the panel drives, so terminal and panel
+can never disagree about state. The panel's About group offers
+**Install tessomaco command** (`tessomaco link`: a symlink in
+`~/.local/bin`).
+
+## MCP: Tessera's own front end, offered not used
+
+Tessera ships an MCP front end — `tesserax mcp` serves its commands
+and tasks as MCP tools over stdio (read from `frontend/cli/src/
+mcp.rs` at the pin; our serve launch line mirrors the one its MCP
+`start` uses). The panel does **not** drive Tessera through MCP —
+the CLI + HTTP API is the narrower, inspectable surface — but the
+panel's MCP group shows the client config
+(`{"mcpServers": {"tessera": {"command": "…/tesserax", "args":
+["mcp"]}}}`) with a copy button, so Claude Code or any other MCP
+client can drive Tessera directly. `tessomaco mcp-config` prints
+the same.
+
+## Memory: IMBUUID-keyed, bolted on
+
+`bin/tessera-mem` keeps an append-only JSONL log in the plugin's
+state dir. Asks (with reply excerpts), server starts/stops,
+installs and updates are recorded under locally minted
+UUIDv8-shaped IDs, each record stamped `"idStatus": "PROVISIONAL"`
+— they key this local log only and claim no registry authority.
+The panel's Memory group shows the tail; `tessomaco mem` prints it
+in the terminal. Nothing leaves the box.
+
+## Visuals live in the panel, not behind a link
+
+The About group displays the architecture plate (SOM-DOC-10954)
+inside the panel — a PNG render of the infographic ships in
+`assets/`. Sending the operator to a browser to understand the
+panel they already have open would be backwards; the interactive
+plate and motion stay in the repo for sharing.
 
 ## Updates: check first, install on the button
 
@@ -412,13 +477,17 @@ UNVERIFIED — needs the Omen box (OMEN-01-class acceptance), in order:
 5. Update through the panel against a real newer release (the stub
    proved the flow; a real version bump has not happened yet).
 
-Versions 0.1.0–0.4.0 of this plugin are published at
+Versions 0.1.0–0.5.0 of this plugin are published at
 [github.com/SoMaCoSF/omarchy-tessera](https://github.com/SoMaCoSF/omarchy-tessera);
-0.5.0 (update checks + plugin self-update, serve-log/phase display,
-Ask machine-context) is a local build until its push is approved.
-v0.5.0's update check was verified against the live endpoints from
-the build VM: plugin latest read 0.4.0 (the then-current push) and
-the newest Tessera release read 0.4.11, matching the founder's box.
+0.6.0 (Ask fix, tessomaco harness, MCP group, Memory, in-panel
+plate) is a local build until its push is approved. v0.5.0's update
+check was verified against the live endpoints from the build VM:
+plugin latest read 0.4.0 (the then-current push) and the newest
+Tessera release read 0.4.11, matching the founder's box. The plugin
+is QML + bash by design: it builds against no Tessera crates — the
+harvested Tessera repo is the REA reference, and the bridge rides
+Tessera's public surfaces (CLI, HTTP, MCP config) so an upstream
+release cannot break it from inside.
 
 ## License
 

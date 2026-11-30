@@ -153,6 +153,23 @@ Item {
     return status.server.logTail.join("\n")
   }
 
+  // Memory view: the probe's memTail (IMBUUID-keyed records written
+  // by bin/tessera-mem) as display lines, newest last.
+  readonly property string memTailText: {
+    if (!status || !Array.isArray(status.memTail)) return ""
+    var lines = []
+    for (var i = 0; i < status.memTail.length; i++) {
+      var r = status.memTail[i]
+      var when = String(r.ts || "").substring(11, 16)
+      var shortId = String(r.id || "").substring(0, 8)
+      lines.push(when + "  " + String(r.kind || "") + "  " + shortId
+        + "…  " + String(r.summary || ""))
+    }
+    return lines.join("\n")
+  }
+  readonly property string binaryPath: status && status.binary
+    ? String(status.binary) : "tesserax"
+
   // Dependency + companion views (probe deps / infomarchy blocks).
   readonly property var depsInfo: status && status.deps ? status.deps : null
   readonly property bool bunPresent: !!(depsInfo && depsInfo.bun)
