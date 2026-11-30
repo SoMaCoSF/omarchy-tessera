@@ -14,8 +14,8 @@
 
 ## Status — read this first
 
-**v0.8.0, 2026-11-29** (v0.1.0 was the initial build, same day;
-0.8.0 is a local build until pushed). Honest state, in the open:
+**v0.9.0, 2026-11-29** (v0.1.0 was the initial build, same day).
+Honest state, in the open:
 
 - **Proven on the build VM:** the bridge logic (probe / serve / ask)
   was exercised end-to-end against a local test double implementing
@@ -95,6 +95,15 @@
   mark **spins** while a start compiles or an ask is in flight.
   The 140ms fade is deferred on purpose: it touches the
   device-proven close contract.
+- **v0.9.0 (VM-verified, device check pending):** Imbue-study
+  adoptions — **blocker-with-reason** on the gated Start,
+  **conversation fidelity** (questions land in the thread at once
+  with a pending slot and elapsed counter; replies carry a time ·
+  model meta line; Enter sends, Shift+Enter newlines), a **KPI
+  strip** under the header, **persisted panel state** (backend,
+  expansion, machine-context — corrupt file preserved aside,
+  never wiped), and **search v2** (debounce, scope chips, hit
+  counts). Collapsible groups deferred to their own round.
 - **UNVERIFIED:** `omarchy plugin validate` (the verb), an update
   through the panel against a real newer release, and a GPU-backed
   run (needs the CUDA toolkit on the box). Nothing below upgrades
@@ -247,6 +256,37 @@ wrapper around that act:
 - Updating does not disturb a running server: the loaded process
   keeps its binary until you Stop/Start it, and the verdict line
   says so.
+
+## Imbue-study adoptions (v0.9.0)
+
+A study of Imbue's own panels (`studies/imbue-panels.md` in the
+build tree, SOM-DOC-10955) ranked five adoptions; v0.9.0 lands
+four and a half:
+
+- **Blocker-with-reason** (Jev pane rule): the gated Start prints
+  its one-sentence reason beside the buttons — already serving, or
+  a start in flight — derived from the same state that gates it.
+- **Conversation fidelity** (agent chat pane): the question lands
+  in the thread immediately with a pending slot and an elapsed
+  counter (the "asked, heard nothing" failure, closed at its
+  root); replies carry a meta line (time · model); the composer
+  is a real text area — Enter sends, Shift+Enter newlines.
+- **KPI strip** (MUSE panel launch check): one mono line under
+  the header — tesserax version · server UP/STARTING/DOWN ·
+  fit · memory count — stale never reading as live.
+- **Persisted panel state** (positional-state law): backend,
+  expansion, and the machine-context toggle survive summons via
+  `bin/tessera-ui-state`, under Imbue's corrupt-file discipline
+  (report + preserve the bytes aside, never silently wipe —
+  exercised on the build VM).
+- **Memory search v2** (Everything Search): 250 ms debounce,
+  scope chips (All / Records / Log / Convo), and an honest
+  "hits of total lines" count; "sources empty" and "no matches"
+  are different sentences.
+
+Deferred: collapsible groups (the study's #4 second half) — a
+structural edit across eight groups that belongs in its own
+round, not folded into this one.
 
 ## Fork-study adoptions (v0.8.0)
 
@@ -564,8 +604,10 @@ Versions 0.1.0–0.6.0 of this plugin are published at
 0.6.1 (update-check fallback sources), 0.7.0 (Imbue elements:
 Conversation thread, Expand, Memory search, hex mark) and 0.8.0
 (fork-study adoptions: panel scrolling, focus discipline, fitted
-sizing, busy hex) — 0.6.1 and 0.7.0 are published; 0.8.0 is a local
-build until its push is approved. v0.5.0's update
+sizing, busy hex) and 0.9.0 (Imbue-study adoptions: blocker
+reasons, conversation fidelity, KPI strip, persisted panel state,
+search v2) — all published (0.8.0 and 0.9.0 pushed 2026-11-29 on
+the founder's tap). v0.5.0's update
 check was verified against the live endpoints from the build VM:
 plugin latest read 0.4.0 (the then-current push) and the newest
 Tessera release read 0.4.11, matching the founder's box. The plugin

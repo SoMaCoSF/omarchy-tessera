@@ -77,6 +77,51 @@ Item {
   // Memory search query (Everything Search, at harness scale: the
   // records and the serve log, nothing else pretended).
   property string memQuery: ""
+  property string memScope: "all"
+  readonly property var memSearchResult: probe.search(root.memQuery, root.memScope)
+
+  // Conversation fidelity (Imbue's agent chat pane): the question
+  // lands in the thread the moment it is asked, with a pending slot
+  // — never "asked, heard nothing" again.
+  property var pendingAsk: null
+  property int askElapsed: 0
+  readonly property var threadModel: {
+    var m = probe.convoEntries.slice()
+    if (pendingAsk) m.push({ prompt: pendingAsk.prompt, reply: "",
+                             pending: true, ts: "", model: "" })
+    return m
+  }
+
+  Timer {
+    interval: 1000
+    repeat: true
+    running: root.pendingAsk !== null
+    onTriggered: root.askElapsed = root.askElapsed + 1
+  }
+
+  // Persisted panel choices (probe ui block, written by
+  // bin/tessera-ui-state): applied once, on the first status.
+  property bool uiLoaded: false
+  readonly property string uiStatePath: pluginDir + "bin/tessera-ui-state"
+
+  function applyUiState() {
+    if (uiLoaded || !probe.status) return
+    uiLoaded = true
+    var ui = probe.uiState
+    if (ui.backend) root.backend = String(ui.backend)
+    if (ui.expanded !== undefined) root.expanded = !!ui.expanded
+    if (ui.attachMachine !== undefined) root.attachMachine = !!ui.attachMachine
+  }
+
+  function saveUi(key, value) {
+    uiStateProcess.command = [uiStatePath, "set", key, String(value)]
+    uiStateProcess.running = true
+  }
+
+  Connections {
+    target: probe
+    function onStatusChanged() { root.applyUiState() }
+  }
 
   function open(payloadJson) {
     if (payloadJson) {
@@ -149,6 +194,7 @@ Item {
       waitForEnd: true
       onStreamFinished: function (text) {
         var out = String(text || "").trim()
+        root.pendingAsk = null
         if (out.indexOf("tessera-ask:") === 0) {
           // A verdict, not a reply: it belongs on the status line,
           // not in the thread.
@@ -226,6 +272,11 @@ Item {
     }
   }
 
+  Process {
+    id: uiStateProcess
+    running: false
+  }
+
   function installCuda() {
     if (depsProcess.running) return
     root.notice = "opening a terminal for the CUDA toolkit install…"
@@ -276,6 +327,11 @@ Item {
   function ask() {
     var prompt = promptField.text.trim()
     if (prompt === "" || askProcess.running) return
+    // Optimistic entry: the question is in the thread now, with a
+    // pending slot the reply (or the verdict) replaces.
+    root.pendingAsk = { prompt: prompt }
+    root.askElapsed = 0
+    promptField.text = ""
     root.reply = "asking " + (probe.modelLabel || "the model") + " …"
     var effective = prompt
     if (root.attachMachine) {
@@ -425,7 +481,10 @@ Item {
         }
         Button {
           text: root.expanded ? "Shrink" : "Expand"
-          onClicked: root.expanded = !root.expanded
+          onClicked: {
+            root.expanded = !root.expanded
+            root.saveUi("expanded", root.expanded)
+          }
         }
       }
 
@@ -434,6 +493,18 @@ Item {
         visible: probe.version !== ""
         text: probe.version
         color: Qt.darker(Color.foreground, 1.5)
+        font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
+      }
+
+      // KPI strip (MUSE panel launch-check pattern): the facts in
+      // one line, stale never reading as live.
+      Text {
+        Layout.fillWidth: true
+        visible: probe.kpiLine !== ""
+        text: probe.kpiLine
+        color: Color.foreground
+        font.family: "monospace"
         font.pixelSize: Style.font.caption
         elide: Text.ElideRight
       }
@@ -555,6 +626,19 @@ Item {
             }
           }
 
+          // Blocker-with-reason (Imbue's Jev pane rule): a gated
+          // action prints why, beside the button, in one sentence.
+          Text {
+            Layout.fillWidth: true
+            visible: probe.state === "serving" || probe.starting
+            text: probe.starting
+              ? "Start is gated: a start is already in flight — the log above is its progress."
+              : "Start is gated: the server is already serving — Stop first to change recipe or backend."
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+
           RowLayout {
             Layout.fillWidth: true
             spacing: Style.space(8)
@@ -569,21 +653,21 @@ Item {
               text: "Auto"
               checkable: true
               checked: root.backend === "auto"
-              onClicked: root.backend = "auto"
+              onClicked: { root.backend = "auto"; root.saveUi("backend", "auto") }
             }
 
             Button {
               text: "GPU"
               checkable: true
               checked: root.backend === "gpu"
-              onClicked: root.backend = "gpu"
+              onClicked: { root.backend = "gpu"; root.saveUi("backend", "gpu") }
             }
 
             Button {
               text: "CPU"
               checkable: true
               checked: root.backend === "cpu"
-              onClicked: root.backend = "cpu"
+              onClicked: { root.backend = "cpu"; root.saveUi("backend", "cpu") }
             }
 
             Text {
@@ -904,16 +988,65 @@ Item {
           }
 
           TextField {
+            id: memSearchField
             Layout.fillWidth: true
-            placeholderText: "search the records and the serve log…"
-            text: root.memQuery
-            onTextChanged: root.memQuery = text
+            placeholderText: "search the records, the log, the conversation…"
+            onTextChanged: memDebounce.restart()
+          }
+
+          Timer {
+            id: memDebounce
+            interval: 250
+            onTriggered: root.memQuery = memSearchField.text
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(6)
+
+            Button {
+              text: "All"
+              checkable: true
+              checked: root.memScope === "all"
+              onClicked: root.memScope = "all"
+            }
+
+            Button {
+              text: "Records"
+              checkable: true
+              checked: root.memScope === "mem"
+              onClicked: root.memScope = "mem"
+            }
+
+            Button {
+              text: "Log"
+              checkable: true
+              checked: root.memScope === "log"
+              onClicked: root.memScope = "log"
+            }
+
+            Button {
+              text: "Convo"
+              checkable: true
+              checked: root.memScope === "convo"
+              onClicked: root.memScope = "convo"
+            }
+
+            Text {
+              Layout.fillWidth: true
+              visible: root.memQuery.trim() !== ""
+              text: root.memSearchResult.hits + " of "
+                + root.memSearchResult.total + " lines"
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
+              horizontalAlignment: Text.AlignRight
+            }
           }
 
           Text {
             Layout.fillWidth: true
             visible: root.memQuery.trim() !== ""
-            text: probe.searchLines(root.memQuery)
+            text: root.memSearchResult.text
             color: Color.foreground
             font.family: "monospace"
             font.pixelSize: Style.font.caption
@@ -998,7 +1131,7 @@ Item {
             Layout.preferredHeight: root.expanded ? 340 : 200
             clip: true
             spacing: Style.space(10)
-            model: probe.convoEntries
+            model: root.threadModel
             onCountChanged: positionViewAtEnd()
 
             delegate: ColumnLayout {
@@ -1008,15 +1141,27 @@ Item {
               Text {
                 Layout.fillWidth: true
                 text: "you — " + String(modelData.prompt || "")
-                color: Color.accent
+                color: modelData.pending ? "#C9A227" : Color.accent
                 font.pixelSize: Style.font.body
                 wrapMode: Text.Wrap
               }
 
               Text {
                 Layout.fillWidth: true
-                text: String(modelData.reply || "")
-                color: Color.foreground
+                visible: !modelData.pending && !!modelData.ts
+                text: String(modelData.ts || "").substring(11, 16)
+                  + (modelData.model ? "  ·  " + String(modelData.model) : "")
+                color: Qt.darker(Color.foreground, 1.6)
+                font.pixelSize: Style.font.caption
+              }
+
+              Text {
+                Layout.fillWidth: true
+                text: modelData.pending
+                  ? "asking… " + root.askElapsed + "s — generation is the slow part on CPU; the hex spins while it works"
+                  : String(modelData.reply || "")
+                color: modelData.pending
+                  ? Qt.darker(Color.foreground, 1.4) : Color.foreground
                 font.pixelSize: Style.font.body
                 wrapMode: Text.Wrap
               }
@@ -1044,18 +1189,38 @@ Item {
             Layout.fillWidth: true
             spacing: Style.space(8)
 
-            TextField {
+            // Composer (agent chat pane pattern): Enter sends,
+            // Shift+Enter makes a newline.
+            TextArea {
               id: promptField
               Layout.fillWidth: true
-              placeholderText: "ask the loaded model…"
-              onAccepted: root.ask()
+              Layout.preferredHeight: 56
+              placeholderText: "ask the loaded model… (Enter sends, Shift+Enter newline)"
+              wrapMode: TextArea.Wrap
+              color: Color.foreground
+              font.pixelSize: Style.font.body
+              background: Rectangle {
+                color: Color.popups.background
+                radius: Style.cornerRadius
+                border.color: Qt.darker(Color.foreground, 1.8)
+              }
+              Keys.onPressed: function (event) {
+                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                    && !(event.modifiers & Qt.ShiftModifier)) {
+                  event.accepted = true
+                  root.ask()
+                }
+              }
             }
 
             Button {
               text: "Machine context"
               checkable: true
               checked: root.attachMachine
-              onClicked: root.attachMachine = checked
+              onClicked: {
+                root.attachMachine = checked
+                root.saveUi("attachMachine", root.attachMachine)
+              }
             }
 
             Button {

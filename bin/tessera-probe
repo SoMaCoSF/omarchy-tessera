@@ -194,8 +194,22 @@ if [[ -f $state_dir/mem.jsonl ]]; then
       2>/dev/null || echo '[]')"
   convo_tail="$(tail -n 60 "$state_dir/mem.jsonl" 2>/dev/null \
     | jq -s '[.[] | select(.kind == "ask" and .body.reply != null)
-             | {ts: .ts, prompt: .body.prompt, reply: .body.reply}]
+             | {ts: .ts, prompt: .body.prompt, reply: .body.reply,
+                model: .body.model}]
              | .[-6:]' 2>/dev/null || echo '[]')"
+fi
+
+mem_count=0
+if [[ -f $state_dir/mem.jsonl ]]; then
+  mem_count="$(wc -l < "$state_dir/mem.jsonl" 2>/dev/null || echo 0)"
+fi
+
+# Panel UI state (bin/tessera-ui-state): the operator's own panel
+# choices — backend, expansion, machine-context — persisted across
+# summons (Imbue's positional-state law at harness scale).
+ui_state='{}'
+if [[ -f $state_dir/ui-state.json ]]; then
+  ui_state="$(jq -c '.' "$state_dir/ui-state.json" 2>/dev/null || echo '{}')"
 fi
 
 jq -n \
@@ -215,6 +229,8 @@ jq -n \
   --argjson infomarchy "$infomarchy" \
   --argjson memTail "$mem_tail" \
   --argjson convoTail "$convo_tail" \
+  --argjson memCount "${mem_count:-0}" \
+  --argjson uiState "$ui_state" \
   '{binary: (if $binary == "" then null else $binary end),
     version: (if $version == "" then null else $version end),
     server: {up: $up, port: $port, models: $models,
@@ -228,4 +244,6 @@ jq -n \
     deps: $deps,
     infomarchy: $infomarchy,
     memTail: $memTail,
-    convoTail: $convoTail}'
+    convoTail: $convoTail,
+    memCount: $memCount,
+    ui: $uiState}'

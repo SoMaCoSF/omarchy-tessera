@@ -176,24 +176,64 @@ Item {
   readonly property var convoEntries: status
     && Array.isArray(status.convoTail) ? status.convoTail : []
 
-  // Everything-Search-at-harness-scale: case-insensitive line match
-  // over the two texts the probe already carries — the memory tail
-  // and the serve log tail. Nothing else is pretended searchable.
-  function searchLines(query) {
+  // KPI strip (the MUSE panel's launch-check pattern): one dense
+  // line of the facts the groups otherwise scatter — and a stale or
+  // starting server never reads as live in it.
+  readonly property string kpiLine: {
+    if (!status) return ""
+    var bits = []
+    if (status.version) {
+      var vtok = String(status.version).match(/[0-9]+\.[0-9]+\.[0-9]+/)
+      bits.push("tesserax " + (vtok ? vtok[0] : "?"))
+    } else bits.push("tesserax missing")
+    if (starting) bits.push("server STARTING")
+    else if (state === "serving") bits.push("server UP :" + port)
+    else if (state === "missing") bits.push("server —")
+    else bits.push("server DOWN")
+    if (sizeLine !== "") bits.push(sizeLine.indexOf("fits") !== -1
+      ? "fit ok" : "fit NO")
+    bits.push("mem " + (status.memCount || 0) + " records")
+    return bits.join("  ·  ")
+  }
+
+  readonly property var uiState: status && status.ui ? status.ui : ({})
+
+  // Everything-Search-at-harness-scale, v2: case-insensitive line
+  // match over the texts the probe carries, with scopes and counts
+  // (the Everything panel's honesty: "showing X of Y", and "no
+  // matches" is a different sentence from "empty source").
+  // Returns {text, hits, total}.
+  function search(query, scope) {
     var q = String(query || "").trim().toLowerCase()
-    if (q === "") return ""
+    if (q === "") return { text: "", hits: 0, total: 0 }
     var pools = []
-    if (memTailText !== "") pools.push(memTailText)
-    if (logTailText !== "") pools.push(logTailText)
+    if ((scope === "all" || scope === "mem") && memTailText !== "")
+      pools.push(memTailText)
+    if ((scope === "all" || scope === "log") && logTailText !== "")
+      pools.push(logTailText)
+    if (scope === "all" || scope === "convo") {
+      var cl = []
+      for (var e = 0; e < convoEntries.length; e++) {
+        cl.push("you: " + String(convoEntries[e].prompt || ""))
+        cl.push(String(convoEntries[e].reply || ""))
+      }
+      if (cl.length > 0) pools.push(cl.join("\n"))
+    }
     var hits = []
+    var total = 0
     for (var p = 0; p < pools.length; p++) {
       var lines = pools[p].split("\n")
+      total += lines.length
       for (var i = 0; i < lines.length; i++) {
         if (lines[i].toLowerCase().indexOf(q) !== -1) hits.push(lines[i])
       }
     }
-    return hits.length > 0 ? hits.join("\n")
-      : "no lines match '" + query + "' in the memory tail or the serve log tail"
+    if (total === 0)
+      return { text: "the searched sources are empty — nothing to match against",
+               hits: 0, total: 0 }
+    return { text: hits.length > 0 ? hits.join("\n")
+             : "no matches for '" + query + "'",
+             hits: hits.length, total: total }
   }
 
   // Dependency + companion views (probe deps / infomarchy blocks).

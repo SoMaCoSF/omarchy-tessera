@@ -1,0 +1,44 @@
+#!/bin/bash
+
+# somacomarchy.tessera UI state: the operator's panel choices,
+# persisted in the plugin state dir across summons — backend,
+# window expansion, machine-context toggle (Imbue's positional-
+# state law at harness scale: the panel remembers how you left it).
+#
+# Corrupt-file discipline (also Imbue's): a state file that does not
+# parse is reported on stderr and PRESERVED (renamed aside), never
+# silently wiped; the panel then starts from defaults.
+#
+# Usage: tessera-ui-state set <key> <value>
+#   value "true"/"false" stores a boolean; anything else a string.
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
+state_file="$state_dir/ui-state.json"
+
+if [[ "${1:-}" != "set" || -z ${2:-} ]]; then
+  echo "usage: tessera-ui-state set <key> <value>" >&2
+  exit 2
+fi
+key="$2"
+value="${3:-}"
+
+mkdir -p "$state_dir"
+if [[ -f $state_file ]] && ! jq -e '.' "$state_file" >/dev/null 2>&1; then
+  aside="$state_file.corrupt-$(date +%s)"
+  mv "$state_file" "$aside"
+  echo "tessera-ui-state: existing state did not parse; preserved at $aside" >&2
+fi
+if [[ ! -f $state_file ]]; then
+  echo '{}' > "$state_file"
+fi
+
+tmp="$(mktemp)"
+if [[ $value == "true" || $value == "false" ]]; then
+  jq --arg k "$key" --argjson v "$value" '. + {($k): $v}' \
+    "$state_file" > "$tmp"
+else
+  jq --arg k "$key" --arg v "$value" '. + {($k): $v}' \
+    "$state_file" > "$tmp"
+fi
+mv "$tmp" "$state_file"
+exit 0
