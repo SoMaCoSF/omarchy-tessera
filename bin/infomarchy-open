@@ -1,0 +1,70 @@
+#!/bin/bash
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
+
+# somacomarchy.tessera: open the Infomarchy desk, with a liveness check.
+#
+# The toggle command itself is Infomarchy's own documented summon
+# (`omarchy-shell shell toggle nixfred.infomarchy '{}'` — the author's
+# SUPER+D binding, verified in studies/infomarchy-launch.md Q4). What
+# was missing here is everything around it (SOM-DOC-11006): the panel
+# fired the toggle detached with no feedback, so every downstream
+# silent gate — not installed, installed but not enabled, desk cards
+# toggled off — looked identical from the chair: nothing happened.
+#
+# This wrapper checks the two gates it can settle locally (readable
+# manifest; enabled in shell.json, the probe's rule), fires the
+# toggle, then verifies the overlay surface actually mapped
+# (namespace infomarchy-overlay in `hyprctl layers`) and reports one
+# honest line on stdout — the panel shows it. Always exits 0.
+
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+plugin_dir="$config_dir/omarchy/plugins/nixfred.infomarchy"
+shell_json="$config_dir/omarchy/shell.json"
+
+say() {
+  echo "infomarchy-open: $1" | systemd-cat -t infomarchy-open 2>/dev/null || true
+  echo "infomarchy-open: $1"
+}
+
+if ! jq -e '.id == "nixfred.infomarchy"' "$plugin_dir/manifest.json" >/dev/null 2>&1; then
+  say "Infomarchy is not installed (or its install is partial) — install it from this panel first"
+  exit 0
+fi
+
+info_enabled=false
+if [[ -f $shell_json ]]; then
+  info_enabled="$(jq -r '
+    def entryId: if type == "string" then . else (.id // "") end;
+    (([.plugins[]? | entryId] | index("nixfred.infomarchy")) != null)
+    and ((.disabledPlugins // []) | index("nixfred.infomarchy") == null)
+  ' "$shell_json" 2>/dev/null || echo false)"
+  [[ $info_enabled == true ]] || info_enabled=false
+fi
+if [[ $info_enabled != true ]]; then
+  say "Infomarchy is installed but not enabled in shell.json — the desk cannot open; enable nixfred.infomarchy in the shell's plugin settings"
+  exit 0
+fi
+
+omarchy-shell shell toggle nixfred.infomarchy '{}' >/dev/null 2>&1 || true
+
+if ! command -v hyprctl >/dev/null 2>&1; then
+  say "toggle sent — could not verify the surface (hyprctl unavailable on this box)"
+  exit 0
+fi
+
+found=""
+for _ in 1 2 3 4; do
+  if hyprctl layers 2>/dev/null | grep -q "infomarchy-overlay"; then
+    found=1
+    break
+  fi
+  sleep 0.5
+done
+
+if [[ -n $found ]]; then
+  say "desk open: the infomarchy-overlay surface is live"
+else
+  say "the infomarchy-overlay surface is not live — either that toggle closed it, or the desk cards are toggled off; check: omarchy-shell infomarchy getDashboardVisible"
+fi
+
+exit 0

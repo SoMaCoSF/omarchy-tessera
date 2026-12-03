@@ -3,8 +3,14 @@
 
 # somacomarchy.tessera self-update: the Update button does ALL of
 # the CLI, end to end (founder directive 2026-11-29 — no terminal
-# steps left for the operator):
+# steps left for the operator). This is the fleet UPDATE contract's
+# apply verb (SOM-DOC-11016): named steps, a snapshot outside the
+# plugins dir, and exactly one verdict line as the last stdout line.
 #
+#   0. Snapshot the installed plugin dir into the state dir's
+#      backups/ (NEVER inside ~/.config/omarchy/plugins — a backup
+#      there is a second manifest with the same id and breaks
+#      `omarchy plugin add`).
 #   1. (with --full) update tesserax itself via the official
 #      installer, when the update check says one is available.
 #   2. Update the plugin via `omarchy plugin update --yes`.
@@ -17,7 +23,8 @@
 #      delay) so the new QML actually loads; the panel dies with
 #      the shell and is re-summoned after.
 #
-# Full log at plugin-update.log; one-line verdicts on stdout.
+# Full log at plugin-update.log; progress lines on stdout, then one
+# final "verdict: ..." line (the contract surface the panel shows).
 # Exit 0 on every handled path.
 #
 # Usage: plugin-update [--full]
@@ -34,6 +41,11 @@ full=0
 say() {
   echo "plugin-update: $1" | systemd-cat -t plugin-update 2>/dev/null || true
   echo "plugin-update: $1"
+}
+
+# The contract verdict: exactly one such line, printed last.
+verdict() {
+  echo "verdict: $1"
 }
 
 # Best-effort durable log line (bin/tessera-log); never blocks the update.
@@ -54,12 +66,14 @@ if [[ -f $run_pid_file ]]; then
   read -r old_pid < "$run_pid_file" || old_pid=""
   if [[ -n $old_pid ]] && kill -0 "$old_pid" 2>/dev/null; then
     say "a plugin update is already running (pid $old_pid) — nothing started"
+    verdict "failed at step start: a plugin update is already running (pid $old_pid)"
     exit 0
   fi
 fi
 
 if ! command -v omarchy >/dev/null 2>&1; then
   say "omarchy CLI not on PATH — update by hand: omarchy plugin update $plugin_id"
+  verdict "failed at step fetch: omarchy CLI not on PATH"
   exit 0
 fi
 
@@ -67,8 +81,26 @@ mkdir -p "$state_dir"
 echo $$ > "$run_pid_file"
 trap 'rm -f "$run_pid_file"' EXIT
 
+# --- step 0: snapshot the installed plugin dir, OUTSIDE the plugins
+# dir (contract, SOM-DOC-11016 section 3). A backup inside
+# ~/.config/omarchy/plugins is a second manifest with the same id
+# and breaks `omarchy plugin add` (device receipt 2026-12-02).
+if [[ -d $plugin_dir ]]; then
+  backup_dir="$state_dir/backups/$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$state_dir/backups"
+  if cp -a "$plugin_dir" "$backup_dir"; then
+    say "snapshot: pre-update copy at $backup_dir"
+    log_event "snapshot — $backup_dir"
+  else
+    say "snapshot failed: could not copy $plugin_dir to $backup_dir — not updating"
+    verdict "failed at step snapshot: could not copy the installed plugin to $backup_dir"
+    exit 0
+  fi
+fi
+
 changed=0
 notes=()
+final_verdict=""
 
 # --- step 1: tesserax itself (--full only, and only when the
 # read-only check says an update exists)
@@ -77,12 +109,12 @@ if [[ $full -eq 1 ]]; then
   check="$("$here/tessera-update-check" 2>/dev/null || echo '')"
   t_avail="$(printf '%s' "$check" | jq -r '.tessera.updateAvailable // false' 2>/dev/null || echo false)"
   if [[ $t_avail == "true" ]]; then
-    t_before="$(printf '%s' "$check" | jq -r '.tessera.installed // "?"' 2>/dev/null || echo '?')"
+    t_before="$(printf '%s' "$check" | jq -r '.tessera.current // "?"' 2>/dev/null || echo '?')"
     t_latest="$(printf '%s' "$check" | jq -r '.tessera.latest // "?"' 2>/dev/null || echo '?')"
     say "updating tesserax $t_before -> $t_latest via the official installer"
     if "$here/tessera-install" >> "$log_file" 2>&1; then
       changed=1
-      notes+=("tesserax -> $t_latest")
+      notes+=("tessera $t_before -> $t_latest")
     else
       say "tesserax update failed — see $log_file (continuing with the plugin)"
     fi
@@ -107,6 +139,7 @@ if timeout 300 omarchy plugin update "$plugin_id" --yes >> "$log_file" 2>&1; the
     say "plugin already current: $after (no newer version on the remote)"
   else
     say "update ran, but the installed version could not be read back — see $log_file"
+    final_verdict="failed at step verify: the installed version could not be read back after the update"
   fi
 else
   rc=$?
@@ -118,11 +151,12 @@ else
   if omarchy plugin add "$plugin_url" --enable --yes >> "$log_file" 2>&1; then
     after="$(version_of)"
     changed=1
-    notes+=("plugin reinstalled at ${after:-unknown version}")
+    notes+=("plugin ${before:-unknown} -> ${after:-unknown} (via remove + re-add)")
     say "reinstalled: plugin at ${after:-unknown version} (the update path was stuck; the carry-in was used)"
   else
     say "plugin update AND the remove + re-add fallback both failed — see $log_file"
     log_event "fail — update and remove + re-add fallback both failed"
+    verdict "failed at step fetch: omarchy plugin update and the remove + re-add fallback both failed — see $log_file"
     exit 0
   fi
 fi
@@ -130,13 +164,16 @@ fi
 # --- step 3: restart the shell so the new code loads, detached so
 # this script (and the panel's verdict) finish first
 if [[ $changed -eq 1 ]]; then
-  summary="$(IFS='; '; echo "${notes[*]}")"
+  summary="$(printf '%s; ' "${notes[@]}")"; summary="${summary%; }"
   say "done: $summary — restarting the shell in 2s to load it; re-summon the panel after"
   log_event "applied — $summary"
   setsid nohup bash -c 'sleep 2; omarchy restart shell' >/dev/null 2>&1 &
+  [[ -z $final_verdict ]] && final_verdict="updated $summary"
 else
   say "nothing to restart: no changes were applied"
   log_event "skipped — no changes applied (plugin ${after:-${before:-unknown}})"
+  [[ -z $final_verdict ]] && final_verdict="already current (${after:-${before:-unknown}})"
 fi
 
+verdict "$final_verdict"
 exit 0

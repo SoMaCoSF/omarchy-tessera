@@ -39,8 +39,16 @@ if [[ -f $run_pid_file ]]; then
 fi
 
 if [[ -d $plugin_dir ]]; then
-  ver="$(jq -r '.version // ""' "$plugin_dir/manifest.json" 2>/dev/null || echo '')"
-  say "already installed: infomarchy ${ver:-unknown version} — nothing to do"
+  # A directory alone is not an install: a partial clone left behind by
+  # an interrupted `omarchy plugin add` would otherwise be reported as
+  # installed forever while the shell cannot load it. Require a
+  # readable manifest naming the plugin (SOM-DOC-11006).
+  if jq -e '.id == "nixfred.infomarchy"' "$plugin_dir/manifest.json" >/dev/null 2>&1; then
+    ver="$(jq -r '.version // ""' "$plugin_dir/manifest.json" 2>/dev/null || echo '')"
+    say "already installed: infomarchy ${ver:-unknown version} — nothing to do"
+  else
+    say "a partial Infomarchy install is present (directory exists, manifest unreadable) — the desk cannot load from it; remove nixfred.infomarchy in the shell's plugin settings, then install again"
+  fi
   exit 0
 fi
 
@@ -61,7 +69,27 @@ say "installing infomarchy via omarchy plugin add — log: $log_file"
 if timeout 300 omarchy plugin add "$repo_url" --enable --yes >> "$log_file" 2>&1 \
    && [[ -d $plugin_dir ]]; then
   ver="$(jq -r '.version // ""' "$plugin_dir/manifest.json" 2>/dev/null || echo '')"
-  say "installed: infomarchy ${ver:-} — open the desk from this panel"
+  # The directory landing is not the desk working: report the two
+  # silent gates this script can check locally — enabled in shell.json
+  # (the probe's rule, bin/tessera-probe) and bun on PATH (without it
+  # the collector never runs and the desk stays empty) (SOM-DOC-11006).
+  shell_json="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json"
+  info_enabled=false
+  if [[ -f $shell_json ]]; then
+    info_enabled="$(jq -r '
+      def entryId: if type == "string" then . else (.id // "") end;
+      (([.plugins[]? | entryId] | index("nixfred.infomarchy")) != null)
+      and ((.disabledPlugins // []) | index("nixfred.infomarchy") == null)
+    ' "$shell_json" 2>/dev/null || echo false)"
+    [[ $info_enabled == true ]] || info_enabled=false
+  fi
+  if [[ $info_enabled != true ]]; then
+    say "installed: infomarchy ${ver:-} — not enabled in shell.json, so the desk cannot open yet; enable nixfred.infomarchy in the shell's plugin settings"
+  elif ! command -v bun >/dev/null 2>&1; then
+    say "installed: infomarchy ${ver:-}, enabled — but bun is missing, so its collector cannot run and the desk stays empty (panel: Install bun)"
+  else
+    say "installed: infomarchy ${ver:-}, enabled — open the desk from this panel"
+  fi
 else
   rc=$?
   say "install failed or timed out (exit $rc) — see $log_file"

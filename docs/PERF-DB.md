@@ -53,6 +53,7 @@ and the bare name does not parse as a column.
 | serves | id (UUID PK), ts, build_id, model_id, machine_id, backend, ready_s, source | one row per server start that reached ready |
 | asks | id (UUID PK), ts, build_id, model_id, machine_id, latency_s, ok, prompt_chars, completion_tokens, source | ok=0 is a timeout/failure; its latency_s is the wait endured, never a generation latency |
 | samples | id (UUID PK), ts, build_id, model_id, machine_id, server_up, metrics_json, source | one row per `sample` run; metrics_json is the parsed /metrics counters, NULL when the server was down or /metrics unreachable |
+| traces | hash (chain hash PK), prev, trace_uuid, record, kind, surface, submitted_at, started_at, closed_at, input_hash, input_summary, input_chars, build_id, model_id, machine_id, outcome, failure_mode, wall_ms, tokens_in, tokens_out, monetary, currency, cost_grade | billing traces (SOM-DOC-10983): one row per record — a `commit` minted at submission and the `outcome` that closes it; mirrors the hash-chained `traces.jsonl` export beside the DB 1:1 |
 
 `ts` is ISO 8601 UTC everywhere. Foreign keys are declared; SQLite
 enforcement is left at its default (the writer is the only writer,
@@ -68,6 +69,13 @@ tessera-perf record-ask   --model <id> --latency-s <n> --ok|--timeout --build <v
                                   [--prompt-chars N] [--completion-tokens N]
 tessera-perf compare [--model <id>]
 tessera-perf series <metric>      ready_s | ask_latency_s | any /metrics counter name
+tessera-perf trace-commit --kind <k> --payload-stdin|--payload-file F|--input-hash H
+                                  [--surface tessera] [--mark-started] [--build <ver>] [--model <id>]
+tessera-perf trace-close --uuid <id> --outcome ok|failed|timeout|refused --wall-ms <n>
+                                  [--failure-mode <text>] [--tokens-in N] [--tokens-out N]
+                                  [--monetary X --currency USD] [--cost-grade measured|reported]
+tessera-perf trace-verify         chain + DB/JSONL parity for traces.jsonl
+tessera-perf trace-list [--limit N]
 ```
 
 `record-*` also accept `--commit_sha`, `--platform`, `--features`,

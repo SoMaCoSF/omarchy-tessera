@@ -1,15 +1,28 @@
 #!/bin/bash
 # Logging per SOM-DOC-10965 (docs/LOGGING.md).
 
-# somacomarchy.tessera update check: is there a newer plugin, and a
-# newer tesserax, than what is running? Read-only. Prints one JSON
-# object; every failure degrades to nulls with checked:false, never
-# a crash.
+# somacomarchy.tessera update check, per the fleet UPDATE contract
+# (SOM-DOC-11016, ~/workspace/omarchy-plugin/UPDATE-CONTRACT.md):
+# is there a newer plugin, and a newer tesserax, than what is
+# running? Read-only. Prints one JSON object; every failure degrades
+# to a typed state with a reason, never a crash and never a false
+# verdict.
 #
-#   plugin.current   this plugin's manifest version (local file)
-#   plugin.latest    manifest version on the showcase repo's master
-#   tessera.current  version token from `tesserax --version`
-#   tessera.latest   tag of the newest kindlingai/tessera release
+# Each component (plugin, tessera) reports:
+#   current / latest   version strings (null when unreadable)
+#   currentPin / latestPin   commit SHAs where a checkout is involved
+#   source             manifest | ls-remote | api | atom | null
+#   checked            an upstream answer was obtained at all
+#   state              current | available | ahead | unknown
+#   reason             required when state is unknown; else null
+#   updateAvailable    legacy field, computed FROM the state:
+#                      true exactly when state is "available"
+#
+# Versions compare as versions (numeric dotted compare). String
+# inequality is NOT a compare: a local build ahead of the published
+# one is state "ahead", not an update offer. Pins order only by git
+# ancestry when the remote object is present locally; differing pins
+# that cannot be ordered are "unknown" with the reason named.
 #
 # Each side has a fallback source, because the first version's
 # single-source check failed on the founder's box while working
@@ -30,35 +43,83 @@ plugin_repo_raw="${TESSERA_PLUGIN_RAW_URL:-https://raw.githubusercontent.com/SoM
 tessera_releases="${TESSERA_API_URL:-https://api.github.com/repos/kindlingai/tessera/releases/latest}"
 tessera_atom="${TESSERA_ATOM_URL:-https://github.com/kindlingai/tessera/releases.atom}"
 
+# classify_versions CURRENT LATEST -> current|available|ahead|unknown
+# Numeric dotted compare; a non-numeric component or an empty side
+# is "unknown" (the caller supplies the reason).
+classify_versions() {
+  local cur="$1" lat="$2" i c l n
+  [[ -n $cur && -n $lat ]] || { echo unknown; return; }
+  local -a cp lp
+  IFS='.' read -r -a cp <<< "$cur"
+  IFS='.' read -r -a lp <<< "$lat"
+  n=${#cp[@]}; (( ${#lp[@]} > n )) && n=${#lp[@]}
+  for (( i=0; i<n; i++ )); do
+    c="${cp[i]:-0}"; l="${lp[i]:-0}"
+    [[ $c =~ ^[0-9]+$ && $l =~ ^[0-9]+$ ]] || { echo unknown; return; }
+    if (( 10#$c < 10#$l )); then echo available; return; fi
+    if (( 10#$c > 10#$l )); then echo ahead; return; fi
+  done
+  echo current
+}
+
+# --- plugin component -------------------------------------------------
 plugin_current=""
 if [[ -f $plugin_manifest ]]; then
   plugin_current="$(jq -r '.version // ""' "$plugin_manifest" 2>/dev/null || echo '')"
 fi
+plugin_current_pin=""
+if [[ -d $plugin_dir/.git ]] && command -v git >/dev/null 2>&1; then
+  plugin_current_pin="$(git -C "$plugin_dir" rev-parse HEAD 2>/dev/null || echo '')"
+fi
 
 plugin_latest=""
-plugin_update="false"
+plugin_latest_pin=""
+plugin_source=""
 plugin_checked="false"
+plugin_state="unknown"
+plugin_reason="no upstream answer (manifest fetch failed and no git checkout to fall back on)"
 if command -v curl >/dev/null 2>&1; then
   plugin_latest="$(curl -fsSL --max-time 10 "$plugin_repo_raw" 2>/dev/null \
     | jq -r '.version // ""' 2>/dev/null || echo '')"
 fi
 if [[ -n $plugin_latest ]]; then
   plugin_checked="true"
-  if [[ -n $plugin_current && $plugin_latest != "$plugin_current" ]]; then
-    plugin_update="true"
+  plugin_source="manifest"
+  plugin_state="$(classify_versions "$plugin_current" "$plugin_latest")"
+  if [[ $plugin_state == "unknown" ]]; then
+    plugin_reason="versions could not be compared (installed '${plugin_current:-none}', published '$plugin_latest')"
+  else
+    plugin_reason=""
   fi
 elif [[ -d $plugin_dir/.git ]] && command -v git >/dev/null 2>&1; then
-  local_head="$(git -C "$plugin_dir" rev-parse HEAD 2>/dev/null || echo '')"
+  local_head="$plugin_current_pin"
   remote_head="$(git -C "$plugin_dir" ls-remote origin master 2>/dev/null \
     | awk '{print $1}' || echo '')"
   if [[ -n $local_head && -n $remote_head ]]; then
     plugin_checked="true"
-    if [[ $local_head != "$remote_head" ]]; then
-      plugin_update="true"
+    plugin_source="ls-remote"
+    plugin_latest_pin="$remote_head"
+    if [[ $local_head == "$remote_head" ]]; then
+      plugin_state="current"; plugin_reason=""
+    elif git -C "$plugin_dir" cat-file -e "$remote_head" 2>/dev/null; then
+      if git -C "$plugin_dir" merge-base --is-ancestor "$local_head" "$remote_head" 2>/dev/null; then
+        plugin_state="available"; plugin_reason=""
+      elif git -C "$plugin_dir" merge-base --is-ancestor "$remote_head" "$local_head" 2>/dev/null; then
+        plugin_state="ahead"; plugin_reason=""
+      else
+        plugin_state="unknown"
+        plugin_reason="pins differ and neither is an ancestor of the other (diverged checkouts)"
+      fi
+    else
+      plugin_state="unknown"
+      plugin_reason="pins differ and ancestry cannot be checked without fetching"
     fi
   fi
 fi
+plugin_update="false"
+[[ $plugin_state == "available" ]] && plugin_update="true"
 
+# --- tessera component ------------------------------------------------
 tessera_current=""
 tessera_bin="$(command -v tesserax || true)"
 if [[ -n $tessera_bin ]]; then
@@ -67,53 +128,130 @@ if [[ -n $tessera_bin ]]; then
 fi
 
 tessera_latest=""
+tessera_source=""
 if command -v curl >/dev/null 2>&1; then
   tessera_latest="$(curl -fsSL --max-time 10 "$tessera_releases" 2>/dev/null \
     | jq -r '.tag_name // ""' 2>/dev/null | sed 's/^v//' || echo '')"
-  if [[ -z $tessera_latest ]]; then
+  if [[ -n $tessera_latest ]]; then
+    tessera_source="api"
+  else
     tessera_latest="$(curl -fsSL --max-time 10 "$tessera_atom" 2>/dev/null \
       | grep -oE 'releases/tag/v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 \
       | sed 's|.*/v||' || echo '')"
+    [[ -n $tessera_latest ]] && tessera_source="atom"
   fi
 fi
+tessera_checked="false"
+[[ -n $tessera_latest ]] && tessera_checked="true"
+tessera_state="unknown"
+tessera_reason=""
+if [[ -z $tessera_latest ]]; then
+  tessera_reason="no upstream answer (release API and atom feed both failed)"
+elif [[ -z $tessera_current ]]; then
+  tessera_reason="tesserax is not installed, so there is no installed version to compare"
+else
+  tessera_state="$(classify_versions "$tessera_current" "$tessera_latest")"
+  if [[ $tessera_state == "unknown" ]]; then
+    tessera_reason="versions could not be compared (installed '$tessera_current', published '$tessera_latest')"
+  fi
+fi
+tessera_update="false"
+[[ $tessera_state == "available" ]] && tessera_update="true"
+
+# Roll-up (contract): available > ahead > unknown > current.
+rollup="current"
+for s in "$plugin_state" "$tessera_state"; do
+  case "$s" in
+    available) rollup="available" ;;
+    ahead) [[ $rollup != "available" ]] && rollup="ahead" ;;
+    unknown) [[ $rollup == "current" ]] && rollup="unknown" ;;
+  esac
+done
 
 jq -n \
   --arg pluginCurrent "$plugin_current" \
   --arg pluginLatest "$plugin_latest" \
+  --arg pluginCurrentPin "$plugin_current_pin" \
+  --arg pluginLatestPin "$plugin_latest_pin" \
+  --arg pluginSource "$plugin_source" \
   --argjson pluginChecked "$plugin_checked" \
   --argjson pluginUpdate "$plugin_update" \
+  --arg pluginState "$plugin_state" \
+  --arg pluginReason "$plugin_reason" \
   --arg tesseraCurrent "$tessera_current" \
   --arg tesseraLatest "$tessera_latest" \
-  '{
+  --arg tesseraSource "$tessera_source" \
+  --argjson tesseraChecked "$tessera_checked" \
+  --argjson tesseraUpdate "$tessera_update" \
+  --arg tesseraState "$tessera_state" \
+  --arg tesseraReason "$tessera_reason" \
+  --arg rollup "$rollup" \
+  --arg checkedAt "$(date -Is)" \
+  '
+  def nullifempty: if . == "" then null else . end;
+  def graded(src): if src == "manifest" or src == "api" then "primary"
+                   elif src == "" then null else "fallback" end;
+  {
+    contract: 1,
+    pluginId: "somacomarchy.tessera",
+    # Legacy blocks (pre-contract consumers): fields computed from
+    # the same states; updateAvailable is true exactly on available.
     plugin: {
-      current: (if $pluginCurrent == "" then null else $pluginCurrent end),
-      latest: (if $pluginLatest == "" then null else $pluginLatest end),
+      current: ($pluginCurrent | nullifempty),
+      latest: ($pluginLatest | nullifempty),
+      currentPin: ($pluginCurrentPin | nullifempty),
+      latestPin: ($pluginLatestPin | nullifempty),
+      source: ($pluginSource | nullifempty),
       checked: $pluginChecked,
-      updateAvailable: $pluginUpdate
+      updateAvailable: $pluginUpdate,
+      state: $pluginState,
+      reason: ($pluginReason | nullifempty)
     },
     tessera: {
-      current: (if $tesseraCurrent == "" then null else $tesseraCurrent end),
-      latest: (if $tesseraLatest == "" then null else $tesseraLatest end),
-      checked: ($tesseraLatest != ""),
-      updateAvailable: ($tesseraLatest != "" and $tesseraCurrent != ""
-                        and $tesseraLatest != $tesseraCurrent)
-    }
+      current: ($tesseraCurrent | nullifempty),
+      latest: ($tesseraLatest | nullifempty),
+      source: ($tesseraSource | nullifempty),
+      checked: $tesseraChecked,
+      updateAvailable: $tesseraUpdate,
+      state: $tesseraState,
+      reason: ($tesseraReason | nullifempty)
+    },
+    # The contract shape (SOM-DOC-11016 section 2).
+    components: [
+      {
+        name: "plugin",
+        current: { version: ($pluginCurrent | nullifempty),
+                   pin: ($pluginCurrentPin | nullifempty) },
+        upstream: { version: ($pluginLatest | nullifempty),
+                    pin: ($pluginLatestPin | nullifempty),
+                    source: ($pluginSource | nullifempty),
+                    graded: graded($pluginSource) },
+        checked: $pluginChecked,
+        state: $pluginState,
+        reason: ($pluginReason | nullifempty)
+      },
+      {
+        name: "tessera",
+        current: { version: ($tesseraCurrent | nullifempty), pin: null },
+        upstream: { version: ($tesseraLatest | nullifempty),
+                    pin: null,
+                    source: ($tesseraSource | nullifempty),
+                    graded: graded($tesseraSource) },
+        checked: $tesseraChecked,
+        state: $tesseraState,
+        reason: ($tesseraReason | nullifempty)
+      }
+    ],
+    state: $rollup,
+    checkedAt: $checkedAt
   }'
 
 # Durable verdict line (bin/tessera-log). Stdout above is the
 # contract and stays untouched; this goes to the file log only.
-# The two booleans mirror the jq expressions exactly.
-tessera_checked="false"
-[[ -n $tessera_latest ]] && tessera_checked="true"
-tessera_update="false"
-if [[ $tessera_checked == "true" && -n $tessera_current \
-      && $tessera_latest != "$tessera_current" ]]; then
-  tessera_update="true"
-fi
 logger="$(dirname "${BASH_SOURCE[0]}")/tessera-log"
 if [[ -x $logger ]]; then
   "$logger" update-check \
-    "plugin current=${plugin_current:-none} latest=${plugin_latest:-none} checked=$plugin_checked update=$plugin_update; tessera current=${tessera_current:-none} latest=${tessera_latest:-none} checked=$tessera_checked update=$tessera_update" \
+    "plugin current=${plugin_current:-none} latest=${plugin_latest:-none} checked=$plugin_checked state=$plugin_state; tessera current=${tessera_current:-none} latest=${tessera_latest:-none} checked=$tessera_checked state=$tessera_state" \
     >/dev/null 2>&1 || true
 fi
 

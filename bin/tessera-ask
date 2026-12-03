@@ -31,6 +31,30 @@ perf_record() {
   fi
 }
 
+# Best-effort billing trace (bin/tessera-perf trace-*;
+# docs/BILLING-TRACES.md, SOM-DOC-10983); never blocks the ask.
+# trace_begin mints the trace at submission and echoes its uuid (or
+# nothing); the prompt is hashed by tessera-perf, never stored.
+trace_begin() {
+  local payload="$1" summary="$2"; shift 2
+  local perf="$(dirname "$0")/tessera-perf"
+  if [[ -x $perf ]]; then
+    printf '%s' "$payload" | "$perf" trace-commit --kind ask \
+      --surface tessera --payload-stdin --mark-started \
+      --summary "$summary" "$@" 2>/dev/null || true
+  fi
+}
+
+# trace_end <uuid> <trace-close args...>: appends the outcome record
+# that closes the trace. No-op when the mint produced no uuid.
+trace_end() {
+  local id="$1"; shift
+  local perf="$(dirname "$0")/tessera-perf"
+  if [[ -n $id && -x $perf ]]; then
+    "$perf" trace-close --uuid "$id" "$@" >/dev/null 2>&1 || true
+  fi
+}
+
 if [[ -z $prompt ]]; then
   echo "tessera-ask: empty prompt"
   exit 0
@@ -51,6 +75,19 @@ body="$(jq -n --arg model "$model" --arg content "$prompt" \
   '{model: $model, messages: [{role: "user", content: $content}],
     max_tokens: 2048}')"
 
+# Build for the trace's perf-DB keys, read from the server itself
+# before submission (the perf record below re-reads it after the
+# POST, unchanged). Empty when the server does not answer /version.
+trace_build="$(curl -sf -m 2 "http://127.0.0.1:$port/version" 2>/dev/null \
+  | jq -r '.version // ""' 2>/dev/null || echo '')"
+
+# Billing trace: minted at submission, before the POST runs. The
+# exits above this point (empty prompt, no jq, no model answering)
+# submit nothing, so they mint nothing.
+trace_id="$(trace_begin "$prompt" \
+  "ask submission, prompt ${#prompt} chars" \
+  --model "$model" --build "$trace_build")"
+
 # Capture body and HTTP status separately: a silent -f failure was
 # the first version's blind spot — the panel showed "asking…" and
 # then nothing, with the server's actual answer thrown away.
@@ -65,12 +102,23 @@ latency="$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')"
 build="$(curl -sf -m 2 "http://127.0.0.1:$port/version" 2>/dev/null \
   | jq -r '.version // ""' 2>/dev/null || echo '')"
 
+wall_ms="$(awk -v l="$latency" 'BEGIN { printf "%d", l * 1000 }')"
+
 if [[ $code != "200" ]]; then
   # A curl-level failure (no HTTP status at all) is a timeout for the
   # perf record; a real HTTP error is a server answer, not a latency.
   if [[ -z $code || $code == "000" ]] && [[ -n $build ]]; then
     perf_record record-ask --model "$model" --build "$build" \
       --latency-s "$latency" --timeout --prompt-chars "${#prompt}"
+  fi
+  if [[ -z $code || $code == "000" ]]; then
+    trace_end "$trace_id" --outcome timeout \
+      --failure-mode "no HTTP status returned (curl-level failure)" \
+      --wall-ms "$wall_ms"
+  else
+    trace_end "$trace_id" --outcome failed \
+      --failure-mode "server answered HTTP $code" \
+      --wall-ms "$wall_ms"
   fi
   detail="$(printf '%s' "$payload" | jq -r '.error.message // ""' 2>/dev/null || echo '')"
   if [[ -z $detail ]]; then detail="$(printf '%s' "$payload" | head -c 200)"; fi
@@ -103,13 +151,25 @@ reply="$(printf '%s' "$payload" | jq -r \
 finish="$(printf '%s' "$payload" | jq -r \
   '.choices[0].finish_reason // ""' 2>/dev/null || echo '')"
 
+# Close the trace on the 200 path: tokens ride only when the API
+# reported them (usage block); monetary stays null — a local run
+# carries time, not invented dollars.
+ptokens="$(printf '%s' "$payload" | jq -r '.usage.prompt_tokens // ""' 2>/dev/null || echo '')"
+close_args=(--wall-ms "$wall_ms")
+[[ -n $ptokens ]] && close_args+=(--tokens-in "$ptokens" --cost-grade measured)
+[[ -n $ctokens ]] && close_args+=(--tokens-out "$ctokens")
+
 if [[ -z $reply ]]; then
+  trace_end "$trace_id" --outcome failed \
+    --failure-mode "empty reply (finish_reason: ${finish:-unknown})" \
+    "${close_args[@]}"
   echo "tessera-ask: empty reply (finish_reason: ${finish:-unknown}) — if it says length, the generation budget was spent inside the model's reasoning; ask again or ask something narrower"
   mem_record ask "ask · $model — empty reply (finish_reason: ${finish:-unknown})" \
     "$(jq -n --arg m "$model" --arg p "${prompt:0:240}" \
        '{model: $m, prompt: $p, reply: null}' 2>/dev/null || echo '{}')"
   exit 0
 fi
+trace_end "$trace_id" --outcome ok "${close_args[@]}"
 printf '%s\n' "$reply"
 mem_record ask "ask · $model — ${prompt:0:120}" \
   "$(jq -n --arg m "$model" --arg p "${prompt:0:240}" --arg r "${reply:0:400}" \

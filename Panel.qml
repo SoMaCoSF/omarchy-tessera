@@ -50,6 +50,7 @@ Item {
   readonly property string installPath: pluginDir + "bin/tessera-install"
   readonly property string depsPath: pluginDir + "bin/tessera-deps"
   readonly property string infomarchyInstallPath: pluginDir + "bin/infomarchy-install"
+  readonly property string infomarchyOpenPath: pluginDir + "bin/infomarchy-open"
 
   // Backend for the next Start: "auto" | "gpu" | "cpu". Passed to
   // tessera-serve, which maps cpu -> TESSERA_BACKEND=host (Tessera's
@@ -61,8 +62,14 @@ Item {
   readonly property string tessomacoPath: pluginDir + "bin/tessomaco"
 
   // Last update-check result (bin/tessera-update-check JSON) or null.
+  // The check is contract-typed (SOM-DOC-11016): each component
+  // carries state current|available|ahead|unknown plus a reason
+  // when unknown; the readout and the Update controls key off it.
   property var updateInfo: null
   property bool updateChecked: false
+  // The apply verb's verdict line ("verdict: ..."), shown verbatim
+  // in the Updates group after an update runs.
+  property string updateVerdict: ""
 
   // Ask option: prepend the panel's own machine readings to the
   // prompt, so the model answers about THIS box instead of inventing
@@ -273,7 +280,17 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: function (text) {
-        root.notice = String(text || "").trim()
+        var out = String(text || "").trim()
+        root.notice = out
+        // The contract verdict is the apply verb's last line
+        // ("verdict: ..."); surface it in the Updates group.
+        var lines = out.split("\n")
+        for (var i = lines.length - 1; i >= 0; i--) {
+          if (lines[i].indexOf("verdict:") === 0) {
+            root.updateVerdict = lines[i]
+            break
+          }
+        }
         root.updateChecked = false
         root.updateInfo = null
         probe.refresh()
@@ -283,6 +300,18 @@ Item {
 
   Process {
     id: infomarchyInstallProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        root.notice = String(text || "").trim()
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: infomarchyOpenProcess
     running: false
     stdout: StdioCollector {
       waitForEnd: true
@@ -355,8 +384,16 @@ Item {
   }
 
   function openInfomarchy() {
-    Quickshell.execDetached(["omarchy-shell", "shell", "toggle",
-      "nixfred.infomarchy", "{}"])
+    // Routed through bin/infomarchy-open (SOM-DOC-11006): the bare
+    // execDetached toggle gave no feedback and no liveness check, so
+    // every silent desk gate looked the same from the chair — nothing
+    // happened, nothing said why. The wrapper checks installed /
+    // enabled, fires the same toggle, verifies the overlay surface
+    // mapped, and its one line lands in root.notice.
+    if (infomarchyOpenProcess.running) return
+    root.notice = "opening the Infomarchy desk…"
+    infomarchyOpenProcess.command = [infomarchyOpenPath]
+    infomarchyOpenProcess.running = true
   }
 
   function openDashboard() {
@@ -812,18 +849,23 @@ Item {
             }
 
             Button {
+              // Contract (SOM-DOC-11016): the Update control is
+              // enabled only when the component state is "available"
+              // — never on ahead, never on unknown.
               text: pluginUpdateProcess.running ? "Updating…" : "Update plugin"
-              visible: !!(root.updateInfo && root.updateInfo.plugin
-                          && root.updateInfo.plugin.updateAvailable)
               enabled: !pluginUpdateProcess.running
+                       && !!(root.updateInfo && root.updateInfo.plugin
+                             && root.updateInfo.plugin.state === "available")
               onClicked: root.updatePlugin(false)
             }
 
             Button {
               text: "Update everything"
-              visible: !!(root.updateInfo && root.updateInfo.tessera
-                          && root.updateInfo.tessera.updateAvailable)
               enabled: !pluginUpdateProcess.running
+                       && !!((root.updateInfo && root.updateInfo.plugin
+                              && root.updateInfo.plugin.state === "available")
+                             || (root.updateInfo && root.updateInfo.tessera
+                                 && root.updateInfo.tessera.state === "available"))
               onClicked: root.updatePlugin(true)
             }
 
@@ -831,24 +873,39 @@ Item {
               Layout.fillWidth: true
               text: {
                 if (!root.updateChecked) return "Checks this plugin and tesserax against their release sources. Nothing installs without the button."
-                if (!root.updateInfo) return "check failed — no answer from the release sources."
-                var p = root.updateInfo.plugin || {}
-                var t = root.updateInfo.tessera || {}
-                var lines = []
-                if (p.checked) lines.push(p.updateAvailable
-                  ? "plugin: " + p.current + " -> " + p.latest + " available"
-                  : "plugin: current (" + p.current + ")")
-                else lines.push("plugin: check failed")
-                if (t.checked) lines.push(t.updateAvailable
-                  ? "tesserax: " + t.current + " -> " + t.latest + " available (Update everything covers it)"
-                  : "tesserax: current (" + (t.current || "?") + ")")
-                else lines.push("tesserax: check failed")
+                if (!root.updateInfo) return "Could not check — the check itself produced no answer."
+                // Gloss-first readout of the contract states.
+                function line(name, c) {
+                  if (!c || !c.state) return name + ": could not check"
+                  if (c.state === "available")
+                    return name + ": update available — " + (c.current || "?") + " → " + (c.latest || "?")
+                  if (c.state === "current")
+                    return name + ": up to date (" + (c.current || "?") + ")"
+                  if (c.state === "ahead")
+                    return name + ": this build (" + (c.current || "?")
+                      + ") is ahead of the published " + (c.latest || "?")
+                      + " — nothing to install"
+                  return name + ": could not check — " + (c.reason || "no answer from the release sources")
+                }
+                var lines = [line("plugin", root.updateInfo.plugin),
+                             line("tesserax", root.updateInfo.tessera)]
+                if (root.updateInfo.tessera && root.updateInfo.tessera.state === "available")
+                  lines[1] += " (Update everything covers it)"
                 return lines.join("\n")
               }
               color: Color.foreground
               font.pixelSize: Style.font.body
               wrapMode: Text.Wrap
             }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: root.updateVerdict !== ""
+            text: root.updateVerdict
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
           }
 
           Text {

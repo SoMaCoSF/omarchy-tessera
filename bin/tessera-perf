@@ -25,10 +25,21 @@
 #   tessera-perf record-ask --model <id> --latency-s <n> --ok|--timeout --build <ver>
 #   tessera-perf compare [--model <id>]
 #   tessera-perf series <metric>
+#   tessera-perf trace-commit --kind <k> [--payload-stdin|--payload-file F]
+#   tessera-perf trace-close --uuid <id> --outcome <o> --wall-ms <n> [...]
+#   tessera-perf trace-verify
+#   tessera-perf trace-list [--limit N]
 #
-# Design: docs/PERF-DB.md (SOM-DOC-10966).
+# Design: docs/PERF-DB.md (SOM-DOC-10966); traces: docs/BILLING-TRACES.md
+# (SOM-DOC-10983). A trace is minted at submission (the commit record)
+# and closed by a second, appended outcome record — never edited.
+# Records land in the traces table AND in a hash-chained JSONL export
+# (traces.jsonl beside perf.db) so the chain verifies without the DB.
+# Privacy (RYD contract): hashes and counts only — the payload is
+# hashed, never stored; summaries are one line of counts, never content.
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -36,6 +47,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -44,7 +56,13 @@ STATE_DIR = os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
     "omarchy", "tessera")
 DB_PATH = os.path.join(STATE_DIR, "perf.db")
+TRACES_PATH = os.path.join(STATE_DIR, "traces.jsonl")
 PORT_FILE = os.path.join(STATE_DIR, "port")
+# The substrate codec (READ ONLY here — imported or mirrored, never
+# edited). Overridable for machines whose checkout lives elsewhere.
+SUBSTRATE_DIR = os.environ.get(
+    "TESSERA_SUBSTRATE_DIR",
+    os.path.expanduser("~/workspace/substrate"))
 BIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.path.join(BIN_DIR, "tessera-probe")
 
@@ -99,9 +117,36 @@ CREATE TABLE IF NOT EXISTS samples (
   metrics_json TEXT,
   source       TEXT NOT NULL DEFAULT 'exercised'
 );
+CREATE TABLE IF NOT EXISTS traces (
+  hash         TEXT PRIMARY KEY,
+  prev         TEXT NOT NULL,
+  trace_uuid   TEXT NOT NULL,
+  record       TEXT NOT NULL,
+  kind         TEXT,
+  surface      TEXT,
+  submitted_at TEXT,
+  started_at   TEXT,
+  closed_at    TEXT,
+  input_hash   TEXT,
+  input_summary TEXT,
+  input_chars  INTEGER,
+  build_id     TEXT REFERENCES builds (id),
+  model_id     TEXT REFERENCES models (id),
+  machine_id   TEXT REFERENCES machines (id),
+  outcome      TEXT,
+  failure_mode TEXT,
+  wall_ms      INTEGER,
+  tokens_in    INTEGER,
+  tokens_out   INTEGER,
+  monetary     REAL,
+  currency     TEXT,
+  cost_grade   TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_serves_ts ON serves (ts);
 CREATE INDEX IF NOT EXISTS idx_asks_ts ON asks (ts);
 CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples (ts);
+CREATE INDEX IF NOT EXISTS idx_traces_uuid ON traces (trace_uuid);
+CREATE INDEX IF NOT EXISTS idx_traces_submitted ON traces (submitted_at);
 """
 
 VERSION_RE = re.compile(
@@ -230,7 +275,7 @@ def cmd_init(args):
     db.commit()
     counts = {t: db.execute(f"SELECT COUNT(*) c FROM {t}").fetchone()["c"]
               for t in ("builds", "machines", "models",
-                        "serves", "asks", "samples")}
+                        "serves", "asks", "samples", "traces")}
     print(f"perf db: {DB_PATH}")
     print("rows: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
     db.close()
@@ -441,6 +486,344 @@ def cmd_series(args):
     return 0
 
 
+# ---------------------------------------------------------------------------
+# Billing traces (SOM-DOC-10983, build steps 1-2: perf DB layer + the
+# Tessera panel's serve guard / ask path).
+#
+# Trace identity is minted on the substrate codec under an INLINE lane
+# defined here — the ryd-broker precedent (removeyourdata-panel's
+# registry/mint_registry.py defines its lane in the minting code, not in
+# lanes.json). PROVISIONAL until the founder's K1 minting rulings land.
+# Type 0x521 is an unratified provisional pick adjacent to ryd-broker's
+# 0x520; the namespace is the canonical fnv1a12 fold of the surface
+# label ("trace:<surface>"), per the spec's ns = surface label fold.
+# The substrate is imported when its checkout is present; otherwise a
+# byte-identical local mirror of its codec mints (the plugin also runs
+# on machines with no substrate checkout). substrate.py is never edited.
+# ---------------------------------------------------------------------------
+
+TRACE_KINDS = ("serve", "ask", "install", "update", "probe", "drive")
+TRACE_OUTCOMES = ("ok", "failed", "timeout", "refused")
+# Fractal domain nibble per kind (selfown-lane packing: depth|domain|gen).
+KIND_DOMAIN = {"serve": 1, "ask": 2, "install": 3, "update": 4,
+               "probe": 5, "drive": 6}
+TRACE_TYPE = "0x521"  # PROVISIONAL, unratified — see note above
+TRACE_PROV = 0x3      # substrate PROV["CLAUDE"], its mint() default
+
+
+def trace_lane(surface):
+    return {"id": "trace", "type": TRACE_TYPE,
+            "type_name": "TRACE (billing trace, SOM-DOC-10983)",
+            "ns": {"fold": "canonical", "kind": "fnv1a12",
+                   "label": f"trace:{surface}"},
+            "tail": "sha256-low42", "status": "PROVISIONAL"}
+
+
+def _load_substrate():
+    try:
+        if os.path.isfile(os.path.join(SUBSTRATE_DIR, "substrate.py")):
+            if SUBSTRATE_DIR not in sys.path:
+                sys.path.insert(0, SUBSTRATE_DIR)
+            import substrate
+            return substrate
+    except Exception:
+        pass
+    return None
+
+
+def _canon(obj):
+    """Canonical JSON — identical to substrate.canon."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+
+
+def _sha256_hex(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _mint_mirror(lane, ts_field, fractal, content):
+    """Byte-identical mirror of substrate.mint for the trace lane
+    (canonical fold, sha256-low42 tail, prov CLAUDE). Used only when
+    the substrate checkout is absent on this machine."""
+    h = 0x811C9DC5
+    for b in lane["ns"]["label"].encode("utf-8"):
+        h ^= b
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    ns = (h ^ (h >> 12)) & 0xFFF
+    rand42 = int(_sha256_hex(_canon(content)), 16) & ((1 << 42) - 1)
+    n = ((int(lane["type"], 16) & 0xFFF) << 116) | ((ns & 0xFFF) << 104) \
+        | ((ts_field & 0xFFFFFF) << 80) | (8 << 76) \
+        | ((fractal & 0xFFF) << 64) | (0b10 << 62) \
+        | ((TRACE_PROV & 0xF) << 58) | (rand42 & ((1 << 42) - 1))
+    return str(uuid.UUID(int=n))
+
+
+def mint_trace_uuid(surface, kind, ts_epoch, content):
+    lane = trace_lane(surface)
+    fractal = KIND_DOMAIN[kind] << 4  # depth 0, domain = kind, gen 0
+    sub = _load_substrate()
+    if sub is not None:
+        return sub.mint(lane, ts_field=ts_epoch, fractal=fractal,
+                        content=content)
+    return _mint_mirror(lane, ts_epoch, fractal, content)
+
+
+def _chain_read_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return [ln.rstrip("\n") for ln in fh if ln.strip()]
+
+
+def _chain_append(path, record):
+    """Append one record under the delivery-ledger chain discipline
+    (substrate seal/append): prev = sha256 of the previous raw line or
+    "GENESIS"; hash = sha256 of the canonical record without hash.
+    The spec names the link field prev_hash; the ledger's own field is
+    prev — both are written, same value, so the chain verifies with
+    the substrate's own verify_chain_lines."""
+    lines = _chain_read_lines(path)
+    rec = dict(record)
+    rec["prev"] = "GENESIS" if not lines else _sha256_hex(lines[-1])
+    rec["prev_hash"] = rec["prev"]
+    rec["hash"] = _sha256_hex(_canon(
+        {k: v for k, v in rec.items() if k != "hash"}))
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(_canon(rec) + "\n")
+    return rec
+
+
+def _verify_chain(lines):
+    """(counts, failures) — the substrate's verifier when importable,
+    else the identical local walk."""
+    sub = _load_substrate()
+    if sub is not None:
+        return sub.verify_chain_lines(lines)
+    counts = {"CHAIN": [0, 0], "HASH": [0, 0]}
+    failures = []
+    prev_hash = "GENESIS"
+    for i, raw in enumerate(lines):
+        try:
+            rec = json.loads(raw)
+        except json.JSONDecodeError as e:
+            counts["CHAIN"][1] += 1
+            failures.append(f"CHAIN: line {i} unparseable: {e}")
+            prev_hash = _sha256_hex(raw)
+            continue
+        ok = rec.get("prev") == prev_hash
+        counts["CHAIN"][0 if ok else 1] += 1
+        if not ok:
+            failures.append(f"CHAIN: line {i} prev mismatch")
+        prev_hash = _sha256_hex(raw)
+        if "hash" in rec:
+            body = {k: v for k, v in rec.items() if k != "hash"}
+            ok = rec["hash"] == _sha256_hex(_canon(body))
+            counts["HASH"][0 if ok else 1] += 1
+            if not ok:
+                failures.append(f"HASH: line {i} hash mismatch")
+    return counts, failures
+
+
+def _trace_dimensions(db, args):
+    """Resolve the perf DB's own keys for a trace: machine, build,
+    model — the same rows serves/asks join to. Empty means unknown,
+    stored NULL, never invented."""
+    machine = get_machine(db, args.machine or socket.gethostname(),
+                          note=args.machine_note)
+    build_id = None
+    if getattr(args, "build", None):
+        parsed = parse_version_string(args.build)
+        if parsed:
+            build_id = get_build(db, *parsed)
+    model_id = get_model(db, getattr(args, "model", None) or None,
+                         getattr(args, "model_revision", None),
+                         getattr(args, "model_path", None))
+    return machine, build_id, model_id
+
+
+def _insert_trace_row(db, rec, build_id, model_id, machine_id):
+    db.execute(
+        "INSERT INTO traces (hash, prev, trace_uuid, record, kind, "
+        "surface, submitted_at, started_at, closed_at, input_hash, "
+        "input_summary, input_chars, build_id, model_id, machine_id, "
+        "outcome, failure_mode, wall_ms, tokens_in, tokens_out, "
+        "monetary, currency, cost_grade) VALUES (?, ?, ?, ?, ?, ?, "
+        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (rec["hash"], rec["prev"], rec["uuid"], rec["record"],
+         rec.get("kind"), rec.get("surface"), rec.get("submitted_at"),
+         rec.get("started_at"), rec.get("closed_at"),
+         rec.get("input_hash"), rec.get("input_summary"),
+         rec.get("input_chars"), build_id, model_id, machine_id,
+         rec.get("outcome"), rec.get("failure_mode"),
+         rec.get("wall_ms"), rec.get("tokens_in"),
+         rec.get("tokens_out"), rec.get("monetary"),
+         rec.get("currency"), rec.get("cost_grade")))
+
+
+def _iso_of(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def cmd_trace_commit(args):
+    payload = None
+    if args.payload_stdin:
+        payload = sys.stdin.buffer.read()
+    elif args.payload_file:
+        with open(args.payload_file, "rb") as fh:
+            payload = fh.read()
+    if payload is not None:
+        input_hash = hashlib.sha256(payload).hexdigest()
+        input_chars = len(payload)
+    elif args.input_hash:
+        input_hash = args.input_hash
+        input_chars = args.input_chars
+    else:
+        print("trace-commit: a payload source or --input-hash is "
+              "required", file=sys.stderr)
+        return 2
+    # Privacy: the summary is one line of counts. A caller-supplied
+    # summary is the harness's own responsibility; the default is
+    # generated from kind + char count only.
+    summary = args.summary or f"{args.kind} submission, {input_chars} chars"
+    if "\n" in summary:
+        print("trace-commit: --summary must be one line", file=sys.stderr)
+        return 2
+    ts_epoch = int(time.time())
+    submitted_at = _iso_of(ts_epoch)
+    # seq = the chain length at mint time. The tail commits to content,
+    # so without it two identical submissions inside one second would
+    # mint the same identity; seq keeps every submission distinct and
+    # is itself recorded, so the mint stays re-derivable.
+    seq = len(_chain_read_lines(TRACES_PATH))
+    content = {"kind": args.kind, "surface": args.surface,
+               "submitted_at": submitted_at, "input_hash": input_hash,
+               "seq": seq}
+    trace_uuid = mint_trace_uuid(args.surface, args.kind, ts_epoch,
+                                 content)
+    db = connect()
+    machine, build_id, model_id = _trace_dimensions(db, args)
+    rec = {"record": "commit", "uuid": trace_uuid, "lane": "trace",
+           "provisional": True, "seq": seq, "kind": args.kind,
+           "surface": args.surface, "submitted_at": submitted_at,
+           "started_at": submitted_at if args.mark_started else None,
+           "closed_at": None, "input_hash": input_hash,
+           "input_summary": summary, "input_chars": input_chars,
+           "machine": machine,
+           "build": args.build or None, "model": args.model or None}
+    rec = _chain_append(TRACES_PATH, rec)
+    _insert_trace_row(db, rec, build_id, model_id, machine)
+    db.commit()
+    db.close()
+    print(trace_uuid)
+    return 0
+
+
+def cmd_trace_close(args):
+    if args.monetary is not None and not args.currency:
+        print("trace-close: --monetary requires --currency (a price "
+              "is recorded only where a real price exists)",
+              file=sys.stderr)
+        return 2
+    if args.outcome == "ok" and args.failure_mode:
+        print("trace-close: an ok outcome carries no failure_mode",
+              file=sys.stderr)
+        return 2
+    if args.outcome != "ok" and not args.failure_mode:
+        print("trace-close: a non-ok outcome requires --failure-mode "
+              "(factual, from the error surface)", file=sys.stderr)
+        return 2
+    db = connect()
+    commit = db.execute(
+        "SELECT * FROM traces WHERE trace_uuid = ? AND record = "
+        "'commit'", (args.uuid,)).fetchone()
+    if commit is None:
+        print(f"trace-close: no commit record for trace {args.uuid}; "
+              "an outcome never opens a trace", file=sys.stderr)
+        db.close()
+        return 1
+    prior = db.execute(
+        "SELECT hash FROM traces WHERE trace_uuid = ? AND record = "
+        "'outcome'", (args.uuid,)).fetchone()
+    if prior is not None:
+        print(f"trace-close: trace {args.uuid} is already closed; "
+              "corrections are new traces, never edits", file=sys.stderr)
+        db.close()
+        return 1
+    closed_at = now_iso()
+    rec = {"record": "outcome", "uuid": args.uuid, "lane": "trace",
+           "provisional": True, "kind": commit["kind"],
+           "surface": commit["surface"],
+           "submitted_at": commit["submitted_at"],
+           "started_at": args.started_at or commit["started_at"],
+           "closed_at": closed_at, "outcome": args.outcome,
+           "failure_mode": args.failure_mode, "wall_ms": args.wall_ms,
+           "tokens_in": args.tokens_in, "tokens_out": args.tokens_out,
+           "monetary": args.monetary, "currency": args.currency,
+           "cost_grade": args.cost_grade}
+    rec = _chain_append(TRACES_PATH, rec)
+    _insert_trace_row(db, rec, commit["build_id"], commit["model_id"],
+                      commit["machine_id"])
+    db.commit()
+    db.close()
+    print(f"trace closed: {args.uuid} outcome={args.outcome} "
+          f"wall_ms={args.wall_ms}")
+    return 0
+
+
+def cmd_trace_verify(args):
+    lines = _chain_read_lines(TRACES_PATH)
+    counts, failures = _verify_chain(lines)
+    db = connect()
+    db_hashes = {r["hash"] for r in
+                 db.execute("SELECT hash FROM traces").fetchall()}
+    db.close()
+    jsonl_hashes = set()
+    for raw in lines:
+        try:
+            jsonl_hashes.add(json.loads(raw)["hash"])
+        except Exception:
+            pass
+    only_db = db_hashes - jsonl_hashes
+    only_jsonl = jsonl_hashes - db_hashes
+    if only_db or only_jsonl:
+        failures.append(
+            f"DB/JSONL divergence: {len(only_db)} record(s) only in "
+            f"DB, {len(only_jsonl)} only in JSONL")
+    print(f"traces: {len(lines)} record(s) in {TRACES_PATH}")
+    print(f"chain: CHAIN {counts['CHAIN'][0]} pass / "
+          f"{counts['CHAIN'][1]} fail; HASH {counts['HASH'][0]} pass "
+          f"/ {counts['HASH'][1]} fail")
+    for f in failures:
+        print(f"FAIL: {f}")
+    if not failures:
+        print("chain verifies; DB and JSONL carry the same records")
+    return 1 if failures else 0
+
+
+def cmd_trace_list(args):
+    db = connect()
+    rows = db.execute(
+        "SELECT trace_uuid, record, kind, submitted_at, closed_at, "
+        "outcome, failure_mode, wall_ms FROM traces "
+        "ORDER BY rowid DESC LIMIT ?", (args.limit,)).fetchall()
+    db.close()
+    if not rows:
+        print("no traces recorded yet")
+        return 0
+    for r in reversed(rows):
+        if r["record"] == "commit":
+            print(f"{r['trace_uuid']} commit  {r['kind']:<7} "
+                  f"submitted {r['submitted_at']}")
+        else:
+            print(f"{r['trace_uuid']} outcome {r['kind']:<7} "
+                  f"{r['outcome']:<8} wall_ms={r['wall_ms']} "
+                  f"closed {r['closed_at']}"
+                  + (f" failure_mode={r['failure_mode']}"
+                     if r["failure_mode"] else ""))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="tessera-perf",
@@ -487,10 +870,80 @@ def main(argv=None):
     pr.add_argument("metric",
                     help="ready_s | ask_latency_s | a /metrics counter name")
 
+    def trace_dim_args(p):
+        p.add_argument("--machine", help="default: this hostname")
+        p.add_argument("--machine-note")
+        p.add_argument("--build",
+                       help="tesserax version, e.g. 0.4.15")
+        p.add_argument("--model")
+        p.add_argument("--model-revision")
+        p.add_argument("--model-path")
+
+    ptc = sub.add_parser(
+        "trace-commit",
+        help="mint a billing trace at submission (prints its uuid)")
+    ptc.add_argument("--kind", required=True, choices=TRACE_KINDS)
+    ptc.add_argument("--surface", default="tessera",
+                     help="namespace label fold: tessera | "
+                          "removeyourdata | imbueseat | "
+                          "infomarchy-observed")
+    src = ptc.add_mutually_exclusive_group()
+    src.add_argument("--payload-stdin", action="store_true",
+                     help="hash the exact payload read from stdin")
+    src.add_argument("--payload-file",
+                     help="hash the exact payload in this file")
+    src.add_argument("--input-hash",
+                     help="sha256 hex of a payload hashed by the caller")
+    ptc.add_argument("--input-chars", type=int,
+                     help="payload char count (with --input-hash)")
+    ptc.add_argument("--summary",
+                     help="one line, counts only, no content or PII; "
+                          "default: '<kind> submission, N chars'")
+    ptc.add_argument("--mark-started", action="store_true",
+                     help="execution starts at submission "
+                          "(started_at = submitted_at)")
+    trace_dim_args(ptc)
+
+    ptl = sub.add_parser(
+        "trace-close",
+        help="append the outcome record that closes a trace")
+    ptl.add_argument("--uuid", required=True, help="the trace uuid")
+    ptl.add_argument("--outcome", required=True,
+                     choices=TRACE_OUTCOMES)
+    ptl.add_argument("--failure-mode",
+                     help="factual, from the error surface; required "
+                          "for a non-ok outcome")
+    ptl.add_argument("--wall-ms", type=int, required=True,
+                     help="wall time of the run, always recorded")
+    ptl.add_argument("--tokens-in", type=int)
+    ptl.add_argument("--tokens-out", type=int)
+    ptl.add_argument("--monetary", type=float,
+                     help="only where a real price exists in the "
+                          "record (a billed API run); else omit (null)")
+    ptl.add_argument("--currency",
+                     help="required with --monetary, e.g. USD")
+    ptl.add_argument("--cost-grade", choices=["measured", "reported"],
+                     help="measured: the API reported the cost; "
+                          "reported: derived elsewhere; omit when "
+                          "there is no cost to grade")
+    ptl.add_argument("--started-at",
+                     help="ISO 8601 UTC, when execution actually "
+                          "started (fills a null commit started_at)")
+
+    sub.add_parser("trace-verify",
+                   help="verify the traces.jsonl chain + DB parity")
+
+    ptli = sub.add_parser("trace-list", help="recent trace records")
+    ptli.add_argument("--limit", type=int, default=20)
+
     args = ap.parse_args(argv)
     return {"init": cmd_init, "sample": cmd_sample,
             "record-serve": cmd_record_serve, "record-ask": cmd_record_ask,
-            "compare": cmd_compare, "series": cmd_series}[args.cmd](args)
+            "compare": cmd_compare, "series": cmd_series,
+            "trace-commit": cmd_trace_commit,
+            "trace-close": cmd_trace_close,
+            "trace-verify": cmd_trace_verify,
+            "trace-list": cmd_trace_list}[args.cmd](args)
 
 
 if __name__ == "__main__":
