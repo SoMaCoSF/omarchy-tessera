@@ -683,15 +683,17 @@ per local day with at least one completed ask, the v1 grain)
 and the projection is rewritten whole, atomically, at
 `$XDG_STATE_HOME/omarchy/agents/usage/somacomarchy-tessera.json`
 — the file Infomarchy's collector projects through
-`normalizeUsage()`, row name "Tessera panel". The write
-happens only when the tracker is seated (the
-`nixfred.infomarchy` plugin dir or the infomarchy state dir
-exists). Absent tracker, a payload with no usage, or a failed
-write: the ask is unaffected and the outcome is receipted on
-the ask's own mem record (`body.infomarchy`:
+`normalizeUsage()`, row name "Tessera panel". The write is
+record-first (v0.13.1): it happens on every completed ask
+whether or not the tracker is seated — the record is kept
+by model at the Infomarchy level, seating controls only
+readership, and the agents-usage dir is created if absent.
+A payload with no usage, or a failed write: the ask is
+unaffected and the outcome is receipted on the ask's own
+mem record (`body.infomarchy`:
 `{written: true, file, model, inputTokens, outputTokens}` or
-`{written: false, reason}` — "tracker absent" / "lane
-reported no usage" / the write failure).
+`{written: false, reason}` — "lane reported no usage" / the
+write failure).
 
 Totals only, by evidence: the ask path reads just the model
 id from `GET /v1/models` — no model card, no window

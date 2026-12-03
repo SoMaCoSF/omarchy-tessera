@@ -181,6 +181,62 @@ graded by the combined suite on the merged bytes.
   row (somacomarchy-plugins) moves to 0.13.0 — WITNESS's
   act, not this build's.
 
+## Infomarchy record-first — v0.13.1 (2026-12-03)
+
+Founder correction (2026-12-03 ~06:41 PT, enforced): the
+record is kept BY MODEL at the Infomarchy level whether or
+not the tracker plugin is seated — a record that only
+exists when the desk is enabled is not a record.
+`nixfred.infomarchy` is DISABLED on the founder's box, so
+the v0.12.3 writer's presence gate meant asks there
+recorded nothing at all: `record_infomarchy_usage` returned
+`{written: false, reason: "tracker absent"}` before folding
+the ledger, and those asks were lost entirely.
+
+- **bin/tessera-ask.** The presence gate is deleted
+  (`infomarchy_present` had no other caller): on every
+  completed ask the writer ALWAYS folds into
+  `usage-ledger.json` and ALWAYS rewrites
+  `somacomarchy-tessera.json`, creating the state and
+  agents-usage dirs if absent (the write path's existing
+  `mkdir -p`). Seating now controls only readership — the
+  collector reads the projection when the desk is enabled.
+  Unchanged receipts: a lane that reported no usage still
+  receipts `{written: false, reason}` without writing; a
+  failed write receipts its reason and never fails the ask.
+  By-model verified: `$model` still comes from
+  `GET /v1/models` (`.data[0].id`) at ask time, and the jq
+  fold keys `todayTokensByModel` / `modelUsage` by it. The
+  totals-only seam (no WINDOW meter, no known window,
+  SOM-DOC-11071 phase 4) is unchanged by this build.
+- **Fixtures (tests/test_tessera_ask.py).** The old
+  absent-tracker fixture is inverted: tracker absent now
+  WRITES the projection with the ask's totals, receipt
+  `written: true` on the mem record. New: two-model
+  accumulation — two asks under two model ids (the fake
+  serve's `/v1/models` id is fixture-swappable) yield both
+  keys in `todayTokensByModel` / `modelUsage` with
+  separated totals. Projection-written/accumulated,
+  lane-no-usage, and the real pin-collector readback
+  fixtures stay green.
+- **Tree sweep (other POST /v1/chat/completions callers).**
+  `bin/tessera-lane` — the TALK check: a probe/check (one
+  bounded minimal exchange, "Reply with one word: ready",
+  max_tokens 32), not a user ask; records no usage (its
+  verdict caches to lane-state.json only). `bin/tessomaco`
+  `doctor` — a probe/check (timed micro-completion, reply
+  shape only), not a user ask; records no usage.
+  `bin/tessomaco ask` delegates to `bin/tessera-ask`, so
+  user asks through it record as above. `bin/tessera-probe`
+  POSTs nothing (GET /health, /version, /v1/models only).
+  No other caller in bin/ POSTs to the chat path.
+- **Ship tally (v0.13.1).** Suite on the final bytes:
+  61 tests green in the tree (60 at v0.13.0 + the new
+  two-model fixture) and 61/61 from a fresh clone of the
+  pushed head, cloned beside the qml-rig so the gate
+  binds. The fleet index row (somacomarchy-plugins) moves
+  to 0.13.1 — WITNESS's act, not this build's.
+
 ## Security posture audit — SOM-DOC-11073 (2026-12-03)
 
 - **Stamp renumber.** This record shipped through the

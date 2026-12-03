@@ -42,12 +42,16 @@ perf_record() {
 # (usage-ledger.json beside mem.jsonl) and rewrites the
 # projection whole, atomically, on every completed ask — the
 # same posture as forma-chat's writer and Omarchy's own
-# per-agent collectors. Behind the tracker's presence: no
-# plugin seated and no infomarchy state dir, no write happens,
-# the ask is unaffected, and the skip is receipted on the ask's
-# own mem record ({written: false, reason}), as is a lane that
-# reported no usage; a failed write receipts its reason and
-# never fails the ask.
+# per-agent collectors. RECORD-FIRST (v0.13.1, founder
+# correction 2026-12-03): the record is kept BY MODEL at the
+# Infomarchy level whether or not the tracker plugin is
+# seated — a record that only exists when the desk is enabled
+# is not a record. Seating controls only readership: every
+# completed ask folds into the ledger and rewrites the
+# projection, creating the agents-usage dir if absent. A lane
+# that reported no usage receipts without writing
+# ({written: false, reason}) on the ask's own mem record, as
+# does a failed write; neither ever fails the ask.
 #
 # Window pressure does NOT ride this projection: the ask path
 # reads only the model's id from GET /v1/models — it never
@@ -60,23 +64,14 @@ perf_record() {
 infomarchy_state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 infomarchy_id="somacomarchy-tessera"
 
-infomarchy_present() {
-  local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-  [[ -d "$config_home/omarchy/plugins/nixfred.infomarchy" ]] \
-    || [[ -d "$infomarchy_state_home/infomarchy" ]]
-}
-
 # record_infomarchy_usage <model> <prompt_tokens> <completion_tokens>
-# Folds one completed ask into the tracker projection and echoes
-# the receipt JSON on stdout. Never fails the ask.
+# Folds one completed ask into the ledger and rewrites the
+# projection, unconditionally (record-first: no presence gate).
+# Echoes the receipt JSON on stdout. Never fails the ask.
 record_infomarchy_usage() {
   local model="$1" pin="$2" pout="$3"
   [[ $pin =~ ^[0-9]+$ ]] || pin=""
   [[ $pout =~ ^[0-9]+$ ]] || pout=""
-  if ! infomarchy_present; then
-    printf '%s' '{"written":false,"reason":"tracker absent"}'
-    return 0
-  fi
   if [[ -z $pin && -z $pout ]]; then
     printf '%s' '{"written":false,"reason":"lane reported no usage"}'
     return 0
@@ -328,9 +323,10 @@ close_args=(--wall-ms "$wall_ms")
 [[ -n $ptokens ]] && close_args+=(--tokens-in "$ptokens" --cost-grade measured)
 [[ -n $ctokens ]] && close_args+=(--tokens-out "$ctokens")
 
-# Infomarchy projection (SOM-DOC-11071 phase 4): fold this
-# completed ask's usage into the tracker's file; the receipt
-# rides this ask's mem record below, on both reply paths.
+# Infomarchy projection (SOM-DOC-11071 phase 4; record-first
+# since v0.13.1): fold this completed ask's usage into the
+# ledger and rewrite the projection, seated or not; the
+# receipt rides this ask's mem record below, on both paths.
 infomarchy_receipt="$(record_infomarchy_usage "$model" "$ptokens" "$ctokens")"
 
 if [[ -z $reply ]]; then
