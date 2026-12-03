@@ -632,3 +632,22 @@ Plugin code: MIT, © 2026 SoMaCoSF (see `LICENSE`).
 Tessera: MIT, © 2026 Matt Mastracci — full attribution in `NOTICE`.
 This version contains no copied Tessera code; it invokes the external
 binary and its documented local API.
+
+## Container registration (v0.12.1, SOM-DOC-11054/11056)
+
+The panel now carries a `chat-surface.json` registration and a
+`Content.qml`, so the container can host it. The contained seat
+renders the serve's standing from the panel's own probe (state,
+model, machine lines, log tail) and carries the one lifecycle
+act — `bin/tessera-serve` start/stop, bound to Ctrl+Shift+S per
+the SOM-DOC-11058 map the registration declares in full.
+Declared capabilities: detach, duplicate, artifacts (the serve
+log, stateDir `serve.log` under stateKey `tessera`). No chat
+fields: tessera is not a SOM-DOC-11018 chat host — asks ride
+the conversation surface, which starts nothing (CT17/F2).
+Deliberately undeclared: the memory log (`mem.jsonl`) as an
+artifact — it is the memory store's import source; its story
+belongs to the Memory surface. The full panel (install,
+machine checks, the desk, the ask field) stays standalone in
+v1. QML rendering is UNVERIFIED until the box, the fleet's
+standing grade.

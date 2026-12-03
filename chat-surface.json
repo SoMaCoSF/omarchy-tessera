@@ -1,0 +1,59 @@
+{
+ "container": {
+  "artifacts": [
+   {
+    "label": "Serve log",
+    "location": "stateDir",
+    "pattern": "serve.log",
+    "stateKey": "tessera"
+   }
+  ],
+  "capabilities": [
+   "detach",
+   "duplicate",
+   "artifacts"
+  ],
+  "content": "Content.qml",
+  "keys": [
+   {
+    "action": "bin/tessera-serve",
+    "gloss": "Start or stop the Tessera serve",
+    "key": "Ctrl+Shift+S",
+    "scope": "panel"
+   },
+   {
+    "action": "bin/tessera-ask",
+    "gloss": "Ask the serve from the Ask field",
+    "key": "Ctrl+Return",
+    "scope": "panel"
+   },
+   {
+    "action": "bin/tessera-dashboard",
+    "gloss": "Open the desk (the Infomarchy dashboard)",
+    "key": "Ctrl+Shift+D",
+    "scope": "panel"
+   },
+   {
+    "action": "bin/tessera-log",
+    "gloss": "Show the serve log",
+    "key": "Ctrl+Shift+L",
+    "scope": "panel"
+   },
+   {
+    "action": "bin/tessera-update-check",
+    "gloss": "Check for updates",
+    "key": "Ctrl+U",
+    "scope": "panel"
+   },
+   {
+    "action": "bin/plugin-update",
+    "gloss": "Apply the plugin update",
+    "key": "Ctrl+Shift+U",
+    "scope": "panel"
+   }
+  ]
+ },
+ "description": "the local model serve: its lifecycle, its machine fit, and its standing \u2014 the fleet's model host (the conversation surface starts nothing; the serve lives here)",
+ "displayName": "Tessera",
+ "surface": "tessera"
+}
