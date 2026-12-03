@@ -8,6 +8,9 @@
 #   - `tesserax --version`                       (binary presence + build)
 #   - `tesserax --recipe <r> size`               (memory need vs machine, JSON)
 #   - GET /health, /version, /v1/models          (the serve HTTP API)
+#   - bin/tessera-settings list                  (the serve settings
+#     schema + stored/applied grading + the model's native-context
+#     facts, embedded verbatim as the settings/modelFacts blocks)
 # Server discovery: the plugin's own serve guard writes the bound port to
 # $STATE/omarchy/tessera/port (tesserax serve --port-file). A tessera server
 # started by hand is found on the default port 8080 instead.
@@ -48,10 +51,25 @@ fi
 up=false
 models="[]"
 server_version=""
+max_model_len=""
+model_root=""
 if curl -sf -m 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
   up=true
-  models="$(curl -sf -m 2 "http://127.0.0.1:$port/v1/models" 2>/dev/null \
+  models_card="$(curl -sf -m 2 "http://127.0.0.1:$port/v1/models" \
+    2>/dev/null || echo '')"
+  models="$(printf '%s' "$models_card" \
     | jq -c '[.data[]?.id]' 2>/dev/null || echo '[]')"
+  # The card's max_model_len is the window every consumer
+  # budgets against (forma-chat's clamp, ryd-chat): the probe
+  # surfaces it verbatim so the panel's applied reading is the
+  # serve's own number, never a recomputation. The card's
+  # root names where the model's own config.json lives (the
+  # native-context facts below read it).
+  max_model_len="$(printf '%s' "$models_card" \
+    | jq -r '.data[0].max_model_len // empty' 2>/dev/null \
+    || echo '')"
+  model_root="$(printf '%s' "$models_card" \
+    | jq -r '.data[0].root // empty' 2>/dev/null || echo '')"
   server_version="$(curl -sf -m 2 "http://127.0.0.1:$port/version" 2>/dev/null \
     | jq -r '.version // ""' 2>/dev/null || echo '')"
 fi
@@ -261,6 +279,69 @@ if [[ -x $here/tessera-lane ]]; then
   fi
 fi
 
+# Serve settings (bin/tessera-settings, v0.13.0): the full
+# settings schema with stored values and per-setting applied
+# grading, plus the model facts (the native context read from
+# the model's own config.json). Embedded verbatim — the panel
+# renders the verb's object, it does not re-derive it. Absent
+# verb -> null blocks, stated, never fabricated.
+settings='null'
+model_facts='null'
+if [[ -x $here/tessera-settings ]]; then
+  settings_args=(list)
+  [[ -n $recipe ]] && settings_args+=(--recipe "$recipe")
+  [[ -n $model_root ]] && settings_args+=(--model-root "$model_root")
+  s_out="$("$here/tessera-settings" "${settings_args[@]}" \
+    2>/dev/null || echo '')"
+  if [[ -n $s_out ]] \
+      && printf '%s' "$s_out" | jq -e '.' >/dev/null 2>&1; then
+    settings="$(printf '%s' "$s_out" | jq -c '.' 2>/dev/null \
+      || echo 'null')"
+    model_facts="$(printf '%s' "$s_out" | jq -c '.facts' \
+      2>/dev/null || echo 'null')"
+  fi
+fi
+
+# Security posture (docs/SECURITY-POSTURE.md, SOM-DOC-11073): the
+# audited standing of the serve at the pinned upstream, as data —
+# the fleet's surfaces (the Infomarchy incorporation first) read
+# the posture from here, not from prose. The serving user is read
+# live; the rest are the audit's constants for this wiring. The
+# bind host is held equal to bin/tessera-serve's launch line by
+# tests/test_posture.py — if the two ever disagree, the suite
+# fails, not the claim.
+serve_user="$(id -un 2>/dev/null || echo '')"
+posture="$(jq -n \
+  --arg user "$serve_user" \
+  --argjson port "${port:-8080}" \
+  '{audit: "docs/SECURITY-POSTURE.md",
+    doc: "SOM-DOC-11073",
+    upstream: {repo: "kindlingai/tessera", pin: "v0.4.20",
+               commit: "d2b4fc54ebda1a1d0a1aba39376265ecfcbbf0f0"},
+    bind: {host: "127.0.0.1", port: $port,
+           exposure: "loopback only (bin/tessera-serve launch line)"},
+    serveUser: (if $user == "" then null else $user end),
+    defaultModel: {
+      recipe: "qwen3-0.6b", kind: "builtin (data only)",
+      weights: "Qwen/Qwen3-0.6B@c1899de289a04d12100db370d81485cdf75e47ca",
+      format: "safetensors",
+      source: "huggingface.co — fetched on cache miss only"},
+    egress: [
+      {endpoint: "huggingface.co",
+       when: "first fetch of a model weights snapshot (cache miss)",
+       payload: "GET of pinned-commit files; HF_TOKEN header only when configured",
+       fleetDefault: "cached weights: no call"},
+      {endpoint: "tessera.kindlingai.dev/catalog.json",
+       when: "resolving a recipe family name that is not a builtin",
+       payload: "GET, no body; falls back to the embedded catalog",
+       fleetDefault: "not triggered (qwen3-0.6b is a builtin)"},
+      {endpoint: "tessera.kindlingai.dev/install",
+       when: "the operator presses install/update (bin/tessera-install)",
+       payload: "GET of the vendor installer script, run by sh as the user",
+       fleetDefault: "operator act only; never automatic"}],
+    telemetry: "none found at the pin (sweep method in the audit doc)",
+    toolExecution: "the serve returns tool calls as data and executes nothing; execution lives in the calling adapter (conversation browser broker, approval-token gated)"}')"
+
 jq -n \
   --arg binary "$bin" \
   --arg version "$version" \
@@ -268,6 +349,11 @@ jq -n \
   --argjson port "${port:-8080}" \
   --argjson up "$up" \
   --argjson models "$models" \
+  --arg maxModelLen "$max_model_len" \
+  --arg modelRoot "$model_root" \
+  --argjson settings "$settings" \
+  --argjson modelFacts "$model_facts" \
+  --argjson posture "$posture" \
   --arg pid "$pid" \
   --argjson pidAlive "$pid_alive" \
   --arg phase "$phase" \
@@ -289,7 +375,13 @@ jq -n \
              pid: (if $pid == "" then null else ($pid | tonumber? // null) end),
              pidAlive: $pidAlive,
              phase: (if $phase == "" then null else $phase end),
+             maxModelLen: (if $maxModelLen == "" then null
+                           else ($maxModelLen | tonumber? // null) end),
+             modelRoot: (if $modelRoot == "" then null else $modelRoot end),
              logTail: $logTail},
+    settings: $settings,
+    modelFacts: $modelFacts,
+    posture: $posture,
     size: $size,
     host: $host,
     deps: $deps,

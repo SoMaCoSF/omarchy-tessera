@@ -135,6 +135,34 @@ Item {
 
   // Convenience views over the raw status, used by both surfaces.
   readonly property var server: status && status.server ? status.server : null
+  // The served context window, read off the model card itself
+  // (server.maxModelLen): the number every consumer budgets
+  // against. 0 = not serving / the card carried none.
+  readonly property int maxModelLen: server && server.maxModelLen
+    ? Number(server.maxModelLen) : 0
+  readonly property string modelRoot: server && server.modelRoot
+    ? String(server.modelRoot) : ""
+  // Serve settings (bin/tessera-settings via the probe): the
+  // schema object with stored values and per-setting applied
+  // grading, plus the model facts (native context + source).
+  readonly property var serveSettings: status && status.settings
+    ? status.settings : null
+  readonly property var settingsList: serveSettings
+    && serveSettings.settings ? serveSettings.settings : []
+  readonly property int settingsPending: serveSettings
+    && serveSettings.pendingCount !== undefined
+    ? Number(serveSettings.pendingCount) : 0
+  readonly property var modelFacts: status && status.modelFacts
+    ? status.modelFacts : null
+  readonly property int nativeContext: modelFacts
+    && modelFacts.nativeContext ? Number(modelFacts.nativeContext) : 0
+  readonly property string nativeSource: modelFacts
+    && modelFacts.nativeSource ? String(modelFacts.nativeSource) : ""
+  readonly property int serveDefaultCtx: modelFacts
+    && modelFacts.serveDefaultCtx
+    ? Number(modelFacts.serveDefaultCtx) : 4096
+  readonly property int ctxFloor: modelFacts && modelFacts.ctxFloor
+    ? Number(modelFacts.ctxFloor) : 2048
   readonly property var models: server && server.models ? server.models : []
   readonly property string modelLabel: models.length > 0 ? String(models[0]) : ""
   readonly property int port: server && server.port ? Number(server.port) : 8080

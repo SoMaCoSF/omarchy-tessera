@@ -26,6 +26,17 @@
 # load time; a box with only the NVIDIA driver cannot load a model
 # until the toolkit lands (omen-02, 2026-11-29).
 #
+# Serve settings (v0.13.0): every other launch input — the context
+# window first — comes from bin/tessera-settings, the schema verb
+# the panel edits through (ui-state.json; no hand-edited files).
+# At start the guard asks the verb for the flag list + env, and
+# records what it applied in serve-launch.json (state-as-data:
+# the panel grades each setting unset / pending / applied
+# against that record). A stored value that no longer validates
+# refuses the start, named, in the same honesty shape as every
+# other refusal here. All settings are restart-to-apply: they
+# are launch inputs, read once here.
+#
 # Usage: tessera-serve start [recipe] [backend] | stop | status
 
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/tessera"
@@ -132,6 +143,35 @@ case "${1:-}" in
     if [[ $backend == "cpu" ]]; then
       export TESSERA_BACKEND=host
     fi
+    # Serve settings (bin/tessera-settings): the flag list and
+    # env this launch applies. A refusal in the verb's answer
+    # refuses the start with the reason named — a hand-edited
+    # state file must never become a wrong launch.
+    settings_bin="$(dirname "$0")/tessera-settings"
+    launch_flags=()
+    launch_json=""
+    if [[ -x $settings_bin ]] && command -v jq >/dev/null 2>&1; then
+      launch_json="$("$settings_bin" flags --recipe "$recipe" 2>/dev/null || true)"
+    fi
+    if [[ -n $launch_json ]] \
+        && printf '%s' "$launch_json" | jq -e '.refusal' >/dev/null 2>&1; then
+      refusal="$(printf '%s' "$launch_json" | jq -r '.refusal')"
+      trace_end "$trace_id" --outcome refused \
+        --failure-mode "serve settings: $refusal" \
+        --wall-ms $(( $(now_ms) - t_begin_ms ))
+      say "serve settings refuse this start: $refusal"
+      log_event "start refused — serve settings: $refusal"
+      exit 0
+    fi
+    if [[ -n $launch_json ]]; then
+      mapfile -t launch_flags < <(printf '%s' "$launch_json" \
+        | jq -r '.flags[]?' 2>/dev/null)
+      while IFS='=' read -r env_key env_val; do
+        [[ -n $env_key ]] && export "$env_key=$env_val"
+      done < <(printf '%s' "$launch_json" \
+        | jq -r '.env | to_entries[]? | "\(.key)=\(.value)"' \
+          2>/dev/null)
+    fi
     # Mode pick (FEATURE-MAP.md section 8): a recipe name or git source
     # goes to --recipe; an hf: reference or a local model directory
     # (config.json present, no recipe.toml) goes to --model.
@@ -147,11 +187,29 @@ case "${1:-}" in
     [[ -f $log_file ]] && log_mark="$(wc -c < "$log_file")"
     setsid nohup tesserax "$mode_flag" "$recipe" serve \
       --host 127.0.0.1 --port 0 --port-file "$port_file" \
+      "${launch_flags[@]}" \
       >> "$log_file" 2>&1 &
     echo $! > "$pid_file"
-    say "starting tessera server, recipe $recipe, backend $backend (pid $!, log $log_file)"
-    log_event "start recipe $recipe backend $backend pid $!"
-    mem_record serve-start "started $recipe (backend $backend)"
+    # The applied record (state-as-data): what this launch
+    # actually carried, for the panel's per-setting grading.
+    if [[ -n $launch_json ]]; then
+      printf '%s' "$launch_json" | jq \
+        --arg at "$(date -Iseconds)" --arg recipe "$recipe" \
+        --arg backend "$backend" --argjson pid "$!" \
+        '{at: $at, recipe: $recipe, backend: $backend, pid: $pid,
+          settings: (.settings // {}), flags: (.flags // []),
+          env: (.env // {})}' \
+        > "$state_dir/serve-launch.json" 2>/dev/null || true
+    else
+      rm -f "$state_dir/serve-launch.json"
+    fi
+    flags_note=""
+    if [[ ${#launch_flags[@]} -gt 0 ]]; then
+      flags_note=", settings: ${launch_flags[*]}"
+    fi
+    say "starting tessera server, recipe $recipe, backend $backend (pid $!, log $log_file)$flags_note"
+    log_event "start recipe $recipe backend $backend pid $!$flags_note"
+    mem_record serve-start "started $recipe (backend $backend)$flags_note"
     # Detached perf waiter: when this run's ready line lands in the
     # log, record the serve (build, model, backend, ready_s) in the
     # perf DB. Past the cap it records nothing rather than a wrong
@@ -200,7 +258,7 @@ case "${1:-}" in
     else
       say "no plugin-started server running"
     fi
-    rm -f "$pid_file" "$port_file"
+    rm -f "$pid_file" "$port_file" "$state_dir/serve-launch.json"
     ;;
   status)
     if p="$(alive_pid)"; then

@@ -1,0 +1,751 @@
+#!/usr/bin/env python3
+# Logging per SOM-DOC-10965 (docs/LOGGING.md).
+
+# somacomarchy.tessera serve settings: the ONE schema for every
+# setting the tesserax serve launch accepts, and the state route
+# the panel edits through — no setting in this file requires a
+# hand-edited file anywhere (the panel-editing law). Before this
+# verb, the only routes to a serve setting were a hand-written
+# recipe.toml or launching tesserax by hand.
+#
+# The launch surface, read from the artifact (upstream
+# tesserax 0.4.x): frontend/cli/cli.json (the serve command's
+# flag list) and frontend/serve/src/start.rs (Options::default
+# and Options::flag — the defaults and the value shapes). The
+# serve's own defaults live in SERVE_DEFAULTS below; a setting
+# left unset passes NO flag, so the artifact's default governs.
+#
+# Storage: ui-state.json in the plugin state dir, the same file
+# bin/tessera-ui-state writes (flat keys, strings; booleans as
+# JSON booleans). Serve settings are PER BOX, not per station —
+# the serve is one per machine — so these keys are never
+# station-prefixed. Writes follow the ui-state discipline: a
+# state file that does not parse is preserved aside, never
+# silently wiped; writes are atomic (tmp + rename).
+#
+# Apply semantics: EVERY setting here is a launch input (a
+# serve flag or a TESSERA_ env var the serve process reads at
+# start), so every one is restart-to-apply. bin/tessera-serve
+# asks this verb for the flag list at start and records what
+# it applied in serve-launch.json (state-as-data); `list`
+# grades each setting unset / pending / applied against that
+# record.
+#
+# The context window (serveCtx, --max-model-len) carries the
+# two guards the founder's 400s bought:
+#   - FLOOR: CTX_FLOOR tokens. A window below it cannot hold a
+#     fleet surface prompt (measured 761–1,104 tokens on
+#     2026-12-03) plus an answer; the refusal names the floor.
+#     The floor is this plugin's guard, not an artifact bound.
+#   - CEILING: the model's own native context, read from the
+#     model's config.json (max_position_embeddings) — never a
+#     guess. When no config.json is readable on this box the
+#     ceiling is stated as unreadable and no ceiling refusal
+#     fires; the panel prints that state beside the control.
+#
+# Usage:
+#   tessera-settings list  [--recipe R] [--model-root P]
+#   tessera-settings facts [--recipe R] [--model-root P]
+#   tessera-settings set <key> <value> [--recipe R]
+#   tessera-settings unset <key>
+#   tessera-settings flags [--recipe R]
+# Every verb prints ONE JSON object on stdout. Exit 0 = ok,
+# 1 = refusal (the object's "error" names it), 2 = usage.
+
+import json
+import os
+import sys
+import time
+
+# The serve's own defaults (frontend/serve/src/start.rs,
+# Options::default at the pinned upstream): the values the
+# serve uses when no flag is passed.
+SERVE_DEFAULT_CTX = 4096
+SERVE_DEFAULT_SLOTS = 4
+SERVE_DEFAULT_MAX_CONNECTIONS = 64
+SERVE_DEFAULT_PRIORITY = 0
+SERVE_DEFAULT_SWAP_QUANTUM = 4.0
+SERVE_DEFAULT_TASK = "generate"
+
+# The plugin's floor for the context window (see header).
+CTX_FLOOR = 2048
+
+# ---------------------------------------------------------------- schema
+# kind: int | float | bool | enum | text | raw
+# "flag" settings emit --flag value (bool: the bare flag when
+# true, nothing when false/unset). "env" settings export the
+# named TESSERA_ variable for the serve process. "raw"
+# settings hold whitespace-separated specs for a repeatable
+# flag: one --flag per token (serveAlso: --also then all of
+# its tokens, the artifact's "model and its flags" shape).
+# default: the artifact's default when the setting is unset
+# (None = the serve has no value for it until one is given).
+
+SCHEMA = [
+    # --- core -------------------------------------------------
+    dict(key="serveCtx", label="Context window", group="core",
+         kind="int", flag="--max-model-len",
+         default=SERVE_DEFAULT_CTX, floor=CTX_FLOOR, ceiling="native",
+         note="Tokens one answer holds, prompt included. The "
+              "fleet's chat surfaces budget prompt + answer "
+              "against this window."),
+    dict(key="serveSlots", label="Slots", group="core",
+         kind="int", flag="--slots",
+         default=SERVE_DEFAULT_SLOTS, floor=1,
+         note="Answers in flight at once."),
+    dict(key="serveTask", label="Task", group="core",
+         kind="enum", flag="--task",
+         choices=["generate", "embed", "image"],
+         default=SERVE_DEFAULT_TASK,
+         note="Which task the server serves. embed and image "
+              "make /v1/embeddings and /v1/images/generations "
+              "real."),
+    # --- generation -------------------------------------------
+    dict(key="serveGuided", label="Guided decoding", group="generation",
+         kind="bool", flag="--guided", default=False,
+         note="Grammar-constrained decoding available to "
+              "requests."),
+    dict(key="serveReusePrefix", label="Reuse prefix", group="generation",
+         kind="bool", flag="--reuse-prefix", default=False,
+         note="Reuse kept KV rows for shared prompt prefixes."),
+    dict(key="serveDraft", label="Draft model", group="generation",
+         kind="text", flag="--draft", default=None,
+         note="Draft model directory for speculative decoding."),
+    dict(key="serveSpecLen", label="Speculation depth", group="generation",
+         kind="int", flag="--spec-len", default=None, floor=1,
+         note="Speculative decoding depth k. Pairs with the "
+              "draft model."),
+    dict(key="serveSpecAdaptive", label="Adaptive speculation",
+         group="generation", kind="bool", flag="--spec-adaptive",
+         default=False,
+         note="Adaptive speculation depth. Pairs with the "
+              "draft model."),
+    dict(key="serveMtp", label="MTP heads", group="generation",
+         kind="int", flag="--mtp", default=None, floor=1,
+         note="Multi-token prediction heads k."),
+    dict(key="serveWeightDtype", label="Weight dtype", group="generation",
+         kind="text", flag="--weight-dtype", default=None,
+         note="Weight dtype override (an engine dtype name, "
+              "e.g. bf16)."),
+    dict(key="serveManifest", label="Manifest", group="generation",
+         kind="text", flag="--manifest", default=None,
+         note="Serve manifest name from the recipe."),
+    # --- memory / KV -------------------------------------------
+    dict(key="serveKvDtype", label="KV dtype", group="memory",
+         kind="enum", flag="--kv-dtype",
+         choices=["f32", "bf16", "fp8"], default=None,
+         note="KV cache element form."),
+    dict(key="serveKvCacheTokens", label="KV cache tokens", group="memory",
+         kind="int", flag="--kv-cache-tokens", default=None, floor=1,
+         note="Size of the shared kept-row pool, in tokens."),
+    dict(key="serveKvKeep", label="KV keep", group="memory",
+         kind="enum", flag="--kv-keep",
+         choices=["system", "sessions", "all"], default=None,
+         note="Default retention for kept rows."),
+    dict(key="serveKvSystemAfter", label="KV system after", group="memory",
+         kind="int", flag="--kv-system-after", default=None, floor=1,
+         note="Conversations before keep=system stores a "
+              "prefix."),
+    dict(key="serveMaxBatchRows", label="Max batch rows", group="memory",
+         kind="int", flag="--max-batch-rows", default=None, floor=1,
+         note="Row cap per batched prefill/decode step."),
+    dict(key="serveLayers", label="Layers (partial load)", group="memory",
+         kind="int", flag="--layers", default=None, floor=1,
+         note="Run only the first n layers. A fit tool for a "
+              "machine that fails the size verdict — a product "
+              "call, never a default."),
+    # --- serving ------------------------------------------------
+    dict(key="serveMaxConnections", label="Max connections",
+         group="serving", kind="int", flag="--max-connections",
+         default=SERVE_DEFAULT_MAX_CONNECTIONS, floor=1,
+         note="Connection cap; refusals are counted on the "
+              "serve's metrics."),
+    dict(key="servePriority", label="Priority", group="serving",
+         kind="int", flag="--priority",
+         default=SERVE_DEFAULT_PRIORITY, floor=0,
+         note="A higher number steps first and takes memory "
+              "first."),
+    dict(key="serveSwapQuantum", label="Swap quantum", group="serving",
+         kind="float", flag="--swap-quantum",
+         default=SERVE_DEFAULT_SWAP_QUANTUM, floor=0.0,
+         note="Resident seconds a busy model keeps per load "
+              "second."),
+    dict(key="serveKernelCache", label="Kernel cache", group="serving",
+         kind="text", flag="--kernel-cache", default=None,
+         note="Compiled kernel image cache directory, or "
+              "\"off\"."),
+    dict(key="serveServedName", label="Served model name", group="serving",
+         kind="text", flag="--served-model-name", default=None,
+         note="The name requests give for this model. Unset: "
+              "the model's own path. The fleet reads names "
+              "from /v1/models either way."),
+    dict(key="serveCorsOrigin", label="CORS origin", group="serving",
+         kind="text", flag="--cors-origin", default=None,
+         note="Access-Control-Allow-Origin value for browser "
+              "clients."),
+    # --- switches -------------------------------------------------
+    dict(key="serveStrict", label="Reject unknown fields",
+         group="switches", kind="bool",
+         flag="--reject-unknown-fields", default=False,
+         note="Unknown request fields refuse the request."),
+    dict(key="serveRequireFavored", label="Require favored",
+         group="switches", kind="bool", flag="--require-favored",
+         default=False,
+         note="Fail lowering unless the favored rule covers a "
+              "step."),
+    dict(key="serveRequireFastPath", label="Require fast path",
+         group="switches", kind="bool",
+         flag="--require-fast-path", default=False,
+         note="Refuse to boot when lowering falls off the fast "
+              "path."),
+    dict(key="serveExplainLowering", label="Explain lowering",
+         group="switches", kind="bool",
+         flag="--explain-lowering", default=False,
+         note="Print top slow or unfused lowering sites on "
+              "boot."),
+    dict(key="serveTrustChatTemplate", label="Trust chat template",
+         group="switches", kind="bool",
+         flag="--trust-chat-template", default=False,
+         note="Borrow the model's chat template as given."),
+    dict(key="serveAllowWeightStreaming", label="Allow weight streaming",
+         group="switches", kind="bool",
+         flag="--allow-weight-streaming", default=False,
+         note="Weights may page from the host or load by "
+              "stage."),
+    dict(key="serveAttic", label="Attic", group="switches",
+         kind="bool", flag="--attic", default=False,
+         note="Borrow the GB10 display carveout from "
+              "spark-attic's atticd."),
+    # --- machine (TESSERA_ env the serve reads at start) ----------
+    dict(key="envDevice", label="Device index", group="machine",
+         kind="int", env="TESSERA_DEVICE", default=None, floor=0,
+         note="GPU device index the engine picks."),
+    dict(key="envLanes", label="Engine lanes", group="machine",
+         kind="int", env="TESSERA_LANES", default=None, floor=1,
+         note="Engine lanes (TESSERA_LANES)."),
+    dict(key="envMemory", label="Memory budget", group="machine",
+         kind="text", env="TESSERA_MEMORY", default=None,
+         note="Bytes, suffixed K/M/G/T, \"off\", or \"device\" "
+              "(TESSERA_MEMORY)."),
+    # --- advanced raw ----------------------------------------------
+    dict(key="serveDtype", label="Dtype overrides", group="advanced",
+         kind="raw", flag="--dtype", default=None,
+         note="spot=dtype specs, space-separated; one --dtype "
+              "per spec."),
+    dict(key="serveShape", label="Kernel shapes", group="advanced",
+         kind="raw", flag="--shape", default=None,
+         note="kernel:knob=n specs, space-separated; one "
+              "--shape per spec."),
+    dict(key="serveKvStore", label="KV store tiers", group="advanced",
+         kind="raw", flag="--kv-store", default=None,
+         note="Tier specs, space-separated; one --kv-store "
+              "per spec."),
+    dict(key="serveAlso", label="Also serve", group="advanced",
+         kind="raw", flag="--also", default=None,
+         note="One more model and its flags, served beside "
+              "this one. The fleet's surfaces speak to one "
+              "model; this is the engine-room door."),
+    dict(key="serveExtraFlags", label="Extra serve flags",
+         group="advanced", kind="raw", flag=None, default=None,
+         note="Raw serve flags, appended last, for the flags "
+              "with no typed control above (the distributed "
+              "family: --rank, --peers, --parts, --verbs, "
+              "--ring, --sums, --sum-wire, --moe). A flag a "
+              "typed setting owns is refused here — set it "
+              "above."),
+]
+
+BY_KEY = {s["key"]: s for s in SCHEMA}
+
+# Flags a typed setting owns, plus the launch's fixed and
+# secret flags: the raw extra-flags field may not smuggle
+# any of them (a duplicate would silently override the typed
+# setting — the serve's parser takes the last value).
+OWNED_FLAGS = {}
+for _s in SCHEMA:
+    if _s.get("flag"):
+        OWNED_FLAGS[_s["flag"]] = _s["key"]
+FIXED_FLAGS = {"--host": "the plugin's loopback law",
+               "--port": "the plugin's kernel-port + port-file "
+                         "contract",
+               "--port-file": "the plugin's kernel-port + "
+                              "port-file contract",
+               "--recipe": "the panel's recipe field",
+               "--model": "the panel's recipe field",
+               "--api-key": "the secrets law — the panel never "
+                            "takes a secret (bin/tessera-env "
+                            "is the shelf)"}
+
+
+# ---------------------------------------------------------------- paths
+
+def state_home():
+    return os.environ.get("XDG_STATE_HOME") or os.path.join(
+        os.path.expanduser("~"), ".local", "state")
+
+
+def tessera_state_dir():
+    return os.environ.get("TESSERA_STATE_DIR") or os.path.join(
+        state_home(), "omarchy", "tessera")
+
+
+def ui_state_path():
+    return os.path.join(tessera_state_dir(), "ui-state.json")
+
+
+def launch_path():
+    return os.path.join(tessera_state_dir(), "serve-launch.json")
+
+
+# ---------------------------------------------------------------- ui-state
+
+def read_ui_state():
+    """The stored panel state. An unparseable file reads as
+    {} here; the WRITE path preserves it aside (the
+    tessera-ui-state discipline) instead of wiping it."""
+    try:
+        with open(ui_state_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_ui_state(data):
+    path = ui_state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                json.load(fh)
+        except (OSError, ValueError):
+            aside = "%s.corrupt-%d" % (path, int(time.time()))
+            try:
+                os.replace(path, aside)
+            except OSError:
+                pass
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def read_launch():
+    try:
+        with open(launch_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# ---------------------------------------------------------------- facts
+
+def _config_native(path):
+    """max_position_embeddings (or the seq-len keys other
+    model families publish) from a model config.json.
+    Returns (value, key) or (None, None)."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(cfg, dict):
+        return None, None
+    for key in ("max_position_embeddings", "max_seq_len",
+                "context_length"):
+        val = cfg.get(key)
+        if isinstance(val, int) and val > 0:
+            return val, key
+    return None, None
+
+
+def _hf_hub():
+    hub = os.environ.get("HF_HUB_CACHE")
+    if hub:
+        return hub
+    home = os.environ.get("HF_HOME")
+    if home:
+        return os.path.join(home, "hub")
+    return os.path.join(os.path.expanduser("~"), ".cache",
+                        "huggingface", "hub")
+
+
+def _snapshot_config(repo):
+    """The newest snapshot's config.json for an HF repo id
+    ("Qwen/Qwen3-0.6B") in the local HF cache, or None."""
+    hub = _hf_hub()
+    model_dir = os.path.join(
+        hub, "models--" + repo.replace("/", "--"))
+    snaps = os.path.join(model_dir, "snapshots")
+    try:
+        names = sorted(
+            (os.path.join(snaps, n) for n in os.listdir(snaps)),
+            key=lambda p: os.path.getmtime(p), reverse=True)
+    except OSError:
+        return None
+    for snap in names:
+        cfg = os.path.join(snap, "config.json")
+        if os.path.isfile(cfg):
+            return cfg
+    return None
+
+
+def native_context(recipe, model_root):
+    """The model's native context and the artifact it was
+    read from: (value, source) or (None, None) when no
+    config.json is readable on this box. Roots, in order:
+    the serving card's root (passed by the probe), the
+    recipe as a local model dir, an hf: ref's snapshot, and
+    a bare recipe name matched against cached HF repos by
+    tail (qwen3-0.6b ~ Qwen/Qwen3-0.6B)."""
+    candidates = []
+    if model_root:
+        candidates.append(os.path.join(model_root,
+                                       "config.json"))
+    if recipe:
+        if os.path.isdir(recipe):
+            candidates.append(os.path.join(recipe,
+                                           "config.json"))
+        elif recipe.startswith("hf:"):
+            cfg = _snapshot_config(recipe[3:])
+            if cfg:
+                candidates.append(cfg)
+        else:
+            hub = _hf_hub()
+            try:
+                for name in sorted(os.listdir(hub)):
+                    if not name.startswith("models--"):
+                        continue
+                    tail = name[len("models--"):].split("--")[-1]
+                    if tail.lower() == recipe.lower():
+                        cfg = _snapshot_config(
+                            name[len("models--"):].replace(
+                                "--", "/", 1))
+                        if cfg:
+                            candidates.append(cfg)
+                            break
+            except OSError:
+                pass
+    for path in candidates:
+        val, key = _config_native(path)
+        if val:
+            return val, "%s (%s)" % (path, key)
+    return None, None
+
+
+def facts(recipe, model_root):
+    native, source = native_context(recipe, model_root)
+    return {"serveDefaultCtx": SERVE_DEFAULT_CTX,
+            "ctxFloor": CTX_FLOOR,
+            "nativeContext": native,
+            "nativeSource": source,
+            "recipe": recipe or None}
+
+
+# ---------------------------------------------------------------- values
+
+def coerce(setting, raw):
+    """A stored ui-state value -> the typed value, or None
+    when unset/unreadable. ui-state stores numbers as
+    strings, booleans as JSON booleans (the tessera-ui-state
+    discipline)."""
+    if raw is None or raw == "":
+        return None
+    kind = setting["kind"]
+    try:
+        if kind == "bool":
+            if isinstance(raw, bool):
+                return raw
+            return str(raw).lower() == "true"
+        if kind == "int":
+            return int(str(raw), 10)
+        if kind == "float":
+            return float(str(raw))
+    except (TypeError, ValueError):
+        return None
+    return str(raw)
+
+
+def validate(setting, value, recipe):
+    """Validate a TYPED value for a setting. Returns an
+    error string, or None when the value stands."""
+    kind = setting["kind"]
+    if kind == "int":
+        if not isinstance(value, int) or isinstance(value, bool):
+            return "%s must be a whole number" % setting["label"]
+        floor = setting.get("floor")
+        if floor is not None and value < floor:
+            if setting["key"] == "serveCtx":
+                return ("context window %d is below the floor "
+                        "of %d tokens — a window that small "
+                        "cannot hold a fleet surface prompt "
+                        "(measured 761–1,104 tokens) plus an "
+                        "answer" % (value, floor))
+            return ("%s %d is below its floor of %d"
+                    % (setting["label"], value, floor))
+        if setting.get("ceiling") == "native":
+            native, source = native_context(recipe, None)
+            if native is not None and value > native:
+                return ("context window %d exceeds the "
+                        "model's native context of %d tokens "
+                        "(read from %s) — the serve cannot "
+                        "hold a window larger than the model "
+                        "was built for" % (value, native, source))
+    elif kind == "float":
+        if not isinstance(value, (int, float)) \
+                or isinstance(value, bool):
+            return "%s must be a number" % setting["label"]
+        floor = setting.get("floor")
+        if floor is not None and float(value) < floor:
+            return ("%s %s is below its floor of %s"
+                    % (setting["label"], value, floor))
+    elif kind == "enum":
+        if value not in setting["choices"]:
+            return ("%s must be one of: %s"
+                    % (setting["label"],
+                       ", ".join(setting["choices"])))
+    elif kind == "bool":
+        if not isinstance(value, bool):
+            return "%s must be true or false" % setting["label"]
+    elif kind == "text":
+        if not isinstance(value, str) or value == "":
+            return "%s must not be empty" % setting["label"]
+        if "\n" in value or "\r" in value:
+            return "%s must be one line" % setting["label"]
+        if setting["key"] == "envMemory":
+            import re
+            if not re.fullmatch(
+                    r"([0-9]+(\.[0-9]+)?[KMGT]?|off|device)",
+                    value):
+                return ("memory budget must be bytes "
+                        "(optionally suffixed K/M/G/T), \"off\", "
+                        "or \"device\" — the TESSERA_MEMORY "
+                        "grammar")
+    elif kind == "raw":
+        if not isinstance(value, str) or value.strip() == "":
+            return "%s must not be empty" % setting["label"]
+        if "\n" in value or "\r" in value:
+            return "%s must be one line" % setting["label"]
+        if setting["key"] == "serveExtraFlags":
+            err = _extra_flags_error(value)
+            if err:
+                return err
+    return None
+
+
+def _extra_flags_error(text):
+    """The raw field may not carry a flag a typed setting
+    owns, nor a fixed/secret flag: the serve's parser takes
+    the last value, so a smuggled duplicate would silently
+    override the typed setting above it."""
+    for tok in text.split():
+        if not tok.startswith("--"):
+            continue
+        flag = tok.split("=", 1)[0]
+        if flag in OWNED_FLAGS:
+            return ("%s is owned by the %s setting above — "
+                    "set it there, not in the raw field"
+                    % (flag, BY_KEY[OWNED_FLAGS[flag]]["label"]))
+        if flag in FIXED_FLAGS:
+            return ("%s is not settable here: %s"
+                    % (flag, FIXED_FLAGS[flag]))
+    return None
+
+
+def parse_input(setting, text):
+    """Panel text -> typed value. Returns (value, error)."""
+    kind = setting["kind"]
+    text = (text or "").strip()
+    if kind == "int":
+        try:
+            return int(text, 10), None
+        except ValueError:
+            return None, "%s must be a whole number" % setting["label"]
+    if kind == "float":
+        try:
+            return float(text), None
+        except ValueError:
+            return None, "%s must be a number" % setting["label"]
+    if kind == "bool":
+        if text in ("true", "false"):
+            return text == "true", None
+        return None, "%s must be true or false" % setting["label"]
+    return text, None
+
+
+def store_form(setting, value):
+    """The ui-state storage form: booleans as JSON booleans,
+    everything else as a string (tessera-ui-state's
+    discipline)."""
+    if setting["kind"] == "bool":
+        return bool(value)
+    if setting["kind"] == "float":
+        return repr(float(value))
+    return str(value)
+
+
+# ---------------------------------------------------------------- verbs
+
+def cmd_list(recipe, model_root):
+    ui = read_ui_state()
+    launch = read_launch()
+    applied = launch.get("settings") or {}
+    out_settings = []
+    pending = 0
+    for s in SCHEMA:
+        value = coerce(s, ui.get(s["key"]))
+        app = coerce(s, applied.get(s["key"])) \
+            if s["key"] in applied else None
+        if value is None:
+            state = "unset"
+        elif app is not None and app == value:
+            state = "applied"
+        else:
+            state = "pending"
+            pending += 1
+        entry = {"key": s["key"], "label": s["label"],
+                 "group": s["group"], "kind": s["kind"],
+                 "flag": s.get("flag"), "env": s.get("env"),
+                 "default": s.get("default"),
+                 "value": value, "applied": app,
+                 "state": state, "note": s["note"]}
+        if "choices" in s:
+            entry["choices"] = s["choices"]
+        if "floor" in s:
+            entry["floor"] = s["floor"]
+        out_settings.append(entry)
+    return {"facts": facts(recipe, model_root),
+            "settings": out_settings,
+            "pendingCount": pending,
+            "launch": {"at": launch.get("at"),
+                       "recipe": launch.get("recipe"),
+                       "backend": launch.get("backend")}
+            if launch else None}
+
+
+def cmd_set(key, text, recipe):
+    setting = BY_KEY.get(key)
+    if setting is None:
+        return 1, {"ok": False,
+                   "error": "unknown setting key: %s" % key}
+    value, err = parse_input(setting, text)
+    if err:
+        return 1, {"ok": False, "error": err}
+    err = validate(setting, value, recipe)
+    if err:
+        return 1, {"ok": False, "error": err}
+    ui = read_ui_state()
+    ui[key] = store_form(setting, value)
+    write_ui_state(ui)
+    return 0, {"ok": True, "key": key, "value": value}
+
+
+def cmd_unset(key):
+    if key not in BY_KEY:
+        return 1, {"ok": False,
+                   "error": "unknown setting key: %s" % key}
+    ui = read_ui_state()
+    ui.pop(key, None)
+    write_ui_state(ui)
+    return 0, {"ok": True, "key": key, "value": None}
+
+
+def cmd_flags(recipe):
+    """The launch inputs from the stored settings:
+    {flags: [...], env: {...}} — or {refusal: "..."} when a
+    stored value no longer validates (a hand-edited state
+    file must not become a wrong launch)."""
+    ui = read_ui_state()
+    flags = []
+    env = {}
+    applied = {}
+    for s in SCHEMA:
+        value = coerce(s, ui.get(s["key"]))
+        if value is None:
+            continue
+        applied[s["key"]] = value
+        err = validate(s, value, recipe)
+        if err:
+            return {"refusal": "stored setting %s (%s) no "
+                               "longer validates: %s"
+                               % (s["key"], s["label"], err)}
+        if s.get("env"):
+            env[s["env"]] = str(value)
+        elif s["kind"] == "bool":
+            if value:
+                flags.append(s["flag"])
+        elif s["kind"] == "raw":
+            tokens = str(value).split()
+            if s["key"] == "serveAlso":
+                flags.append("--also")
+                flags.extend(tokens)
+            elif s.get("flag"):
+                for tok in tokens:
+                    flags.extend([s["flag"], tok])
+            else:
+                flags.extend(tokens)
+        else:
+            flags.extend([s["flag"], str(value)])
+    return {"flags": flags, "env": env, "settings": applied}
+
+
+# ---------------------------------------------------------------- main
+
+def _opts(argv):
+    recipe = ""
+    model_root = None
+    rest = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--recipe" and i + 1 < len(argv):
+            recipe = argv[i + 1]
+            i += 2
+        elif arg == "--model-root" and i + 1 < len(argv):
+            model_root = argv[i + 1]
+            i += 2
+        else:
+            rest.append(arg)
+            i += 1
+    return rest, recipe, model_root
+
+
+def main(argv):
+    rest, recipe, model_root = _opts(argv[1:])
+    if not rest:
+        print(json.dumps({"ok": False, "error":
+                          "usage: tessera-settings list | "
+                          "facts | set <key> <value> | "
+                          "unset <key> | flags"}))
+        return 2
+    verb = rest[0]
+    if verb == "list":
+        print(json.dumps(cmd_list(recipe, model_root),
+                         ensure_ascii=False))
+        return 0
+    if verb == "facts":
+        print(json.dumps(facts(recipe, model_root),
+                         ensure_ascii=False))
+        return 0
+    if verb == "set" and len(rest) == 3:
+        code, out = cmd_set(rest[1], rest[2], recipe)
+        print(json.dumps(out, ensure_ascii=False))
+        return code
+    if verb == "unset" and len(rest) == 2:
+        code, out = cmd_unset(rest[1])
+        print(json.dumps(out, ensure_ascii=False))
+        return code
+    if verb == "flags":
+        out = cmd_flags(recipe)
+        print(json.dumps(out, ensure_ascii=False))
+        return 1 if "refusal" in out else 0
+    print(json.dumps({"ok": False, "error":
+                      "usage: tessera-settings list | facts | "
+                      "set <key> <value> | unset <key> | flags"}))
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

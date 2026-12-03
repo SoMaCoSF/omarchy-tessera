@@ -116,6 +116,49 @@ Item {
   property int uiStationApplied: -1
   readonly property string uiStatePath: pluginDir + "bin/tessera-ui-state"
 
+  // Serve settings (v0.13.0): the panel edits through
+  // bin/tessera-settings — the plugin's own state route for
+  // the serve's launch inputs (ui-state.json, global keys:
+  // the serve is one per box, never station-prefixed).
+  // settingsNotice carries the verb's verdict verbatim,
+  // refusals included.
+  readonly property string settingsPath: pluginDir + "bin/tessera-settings"
+  property string settingsNotice: ""
+  property bool pendingRestart: false
+  property string lastLifecycleVerb: ""
+
+  function settingsInGroup(g) {
+    var out = []
+    var list = probe.settingsList
+    for (var i = 0; i < list.length; i++)
+      if (list[i].group === g) out.push(list[i])
+    return out
+  }
+
+  function setSetting(key, value) {
+    if (settingsProcess.running) return
+    root.settingsNotice = ""
+    settingsProcess.command = [settingsPath, "set", key,
+      String(value), "--recipe", root.recipe]
+    settingsProcess.running = true
+  }
+
+  function unsetSetting(key) {
+    if (settingsProcess.running) return
+    root.settingsNotice = ""
+    settingsProcess.command = [settingsPath, "unset", key]
+    settingsProcess.running = true
+  }
+
+  // Restart-to-apply, through the existing lifecycle verbs
+  // only: stop now, and the lifecycle finisher starts the
+  // serve again (pendingRestart). No new lifecycle machinery.
+  function restartServe() {
+    if (lifecycleProcess.running) return
+    root.pendingRestart = true
+    root.stopServer()
+  }
+
   function applyUiState() {
     if (!probe.status) return
     var cur = probe.stationInfo ? probe.stationCurrent : 0
@@ -218,6 +261,41 @@ Item {
         // re-run the talk check so the verdict follows the
         // lifecycle instead of predating it.
         probe.runLaneCheck()
+        // The settings surface's restart offer lands here:
+        // a stop asked for by Restart serve to apply chains
+        // straight into a start with the stored settings.
+        if (root.pendingRestart
+            && root.lastLifecycleVerb === "stop") {
+          root.pendingRestart = false
+          root.startServer()
+        }
+      }
+    }
+  }
+
+  Process {
+    id: settingsProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function (text) {
+        var out = null
+        try { out = JSON.parse(String(text || "").trim()) }
+        catch (e) {}
+        if (out && out.ok) {
+          root.settingsNotice = out.value === null
+            || out.value === undefined
+            ? "cleared — the serve's own default governs again; applies at the next serve start"
+            : "saved — applies at the next serve start"
+          probe.refresh()
+        } else if (out && out.error) {
+          // The verb's refusal, verbatim: the bound it names
+          // is the lesson (the floor, the model's native max).
+          root.settingsNotice = String(out.error)
+        } else {
+          root.settingsNotice = "the settings verb did not answer: "
+            + String(text || "").trim()
+        }
       }
     }
   }
@@ -415,12 +493,14 @@ Item {
 
   function startServer() {
     if (lifecycleProcess.running) return
+    root.lastLifecycleVerb = "start"
     lifecycleProcess.command = [servePath, "start", root.recipe, root.backend]
     lifecycleProcess.running = true
   }
 
   function stopServer() {
     if (lifecycleProcess.running) return
+    root.lastLifecycleVerb = "stop"
     lifecycleProcess.command = [servePath, "stop"]
     lifecycleProcess.running = true
   }
@@ -491,6 +571,165 @@ Item {
       + "      \"args\": [\"mcp\"]\n    }\n  }\n}"
     Quickshell.execDetached(["wl-copy", snippet])
     root.notice = "MCP config copied (via wl-copy) — paste it into your MCP client's config."
+  }
+
+  // One serve-setting row (the Serve settings group below):
+  // label + the launch name it drives, the control for its
+  // kind, and its grading — unset reads "serve default", a
+  // stored value the running serve did not launch with reads
+  // "pending restart", a launched one "applied". The entry is
+  // the settings verb's own object (via the probe); the row
+  // renders it, it does not re-derive it.
+  component SettingRow: ColumnLayout {
+    id: srow
+    property var entry: null
+    Layout.fillWidth: true
+    spacing: Style.space(2)
+
+    readonly property bool isSet: entry !== null
+      && entry.value !== null && entry.value !== undefined
+    readonly property string stateNote: !isSet
+      ? "serve default"
+        + (entry && entry.default !== null
+           && entry.default !== undefined
+           ? " (" + String(entry.default) + ")" : "")
+      : entry.state === "applied" ? "applied"
+      : "pending restart"
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.space(8)
+
+      Text {
+        text: entry ? String(entry.label) : ""
+        color: Color.foreground
+        font.pixelSize: Style.font.body
+      }
+      Text {
+        text: entry
+          ? String(entry.env ? entry.env
+                   : (entry.flag ? entry.flag : "raw flags"))
+          : ""
+        color: Qt.darker(Color.foreground, 1.5)
+        font.family: "monospace"
+        font.pixelSize: Style.font.caption
+      }
+      Text {
+        Layout.fillWidth: true
+        text: srow.stateNote
+        color: srow.isSet && entry.state !== "applied"
+          ? Color.accent : Qt.darker(Color.foreground, 1.5)
+        font.pixelSize: Style.font.caption
+        horizontalAlignment: Text.AlignRight
+      }
+    }
+
+    // Value controls: a field + Set for int/float/text/raw,
+    // checkable choice buttons for enum, On/Off for bool —
+    // the panel's own idioms (the backend row's shape).
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.space(8)
+      visible: entry !== null && entry.kind !== "enum"
+        && entry.kind !== "bool"
+
+      TextField {
+        id: valueField
+        Layout.fillWidth: true
+        text: srow.isSet ? String(entry.value) : ""
+        placeholderText: entry && entry.default !== null
+          && entry.default !== undefined
+          ? "serve default: " + String(entry.default)
+          : "unset"
+        onEditingFinished: root.setSetting(entry.key, text.trim())
+      }
+      Button {
+        text: "Set"
+        onClicked: root.setSetting(entry.key, valueField.text.trim())
+      }
+      Button {
+        text: "Clear"
+        visible: srow.isSet
+        onClicked: root.unsetSetting(entry.key)
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.space(8)
+      visible: entry !== null && entry.kind === "enum"
+
+      Repeater {
+        model: entry && entry.choices ? entry.choices : []
+        Button {
+          required property var modelData
+          text: String(modelData)
+          checkable: true
+          checked: srow.isSet && String(entry.value) === String(modelData)
+          onClicked: root.setSetting(entry.key, String(modelData))
+        }
+      }
+      Button {
+        text: "Clear"
+        visible: srow.isSet
+        onClicked: root.unsetSetting(entry.key)
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.space(8)
+      visible: entry !== null && entry.kind === "bool"
+
+      Button {
+        text: "On"
+        checkable: true
+        checked: srow.isSet && entry.value === true
+        onClicked: root.setSetting(entry.key, "true")
+      }
+      Button {
+        text: "Off"
+        checkable: true
+        checked: !srow.isSet || entry.value === false
+        onClicked: root.setSetting(entry.key, "false")
+      }
+      Button {
+        text: "Clear"
+        visible: srow.isSet
+        onClicked: root.unsetSetting(entry.key)
+      }
+    }
+
+    // The context window's facts, from the model's own
+    // config (via the probe's modelFacts): the native max
+    // and where it was read, the plugin's floor, and the
+    // serve's built-in default — beside the control, never
+    // a guess.
+    Text {
+      Layout.fillWidth: true
+      visible: entry !== null && entry.key === "serveCtx"
+      text: probe.nativeContext > 0
+        ? "Model's native context: " + probe.nativeContext
+          + " tokens (read from " + probe.nativeSource + "). "
+          + "Floor: " + probe.ctxFloor + " tokens. Serve "
+          + "default when unset: " + probe.serveDefaultCtx + "."
+        : "The model's native context is not readable on "
+          + "this box (no config.json found for this recipe), "
+          + "so no ceiling is enforced here. Floor: "
+          + probe.ctxFloor + " tokens. Serve default when "
+          + "unset: " + probe.serveDefaultCtx + "."
+      color: Qt.darker(Color.foreground, 1.5)
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.Wrap
+    }
+
+    Text {
+      Layout.fillWidth: true
+      text: entry ? String(entry.note) : ""
+      color: Qt.darker(Color.foreground, 1.5)
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.Wrap
+    }
   }
 
   FloatingWindow {
@@ -837,6 +1076,171 @@ Item {
             Layout.fillWidth: true
             visible: root.notice !== ""
             text: root.notice
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+        }
+      }
+
+      // The serve settings surface (v0.13.0): every setting
+      // the serve launch accepts, one control each, stored
+      // through bin/tessera-settings (the plugin's own state
+      // route) — no setting anywhere in this plugin requires
+      // a hand-edited file. Every setting here is a launch
+      // input, so every one is restart-to-apply; the restart
+      // is offered below through the existing lifecycle verbs.
+      GroupBox {
+        Layout.fillWidth: true
+        title: "Serve settings"
+        visible: probe.state !== "missing"
+
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: Style.space(8)
+
+          Text {
+            Layout.fillWidth: true
+            text: "Every setting the serve launch accepts, in one place. All apply at the next serve start — the restart is offered below when a change is pending."
+            color: Color.foreground
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.serveSettings === null
+            text: "The settings verb (bin/tessera-settings) did not answer — serve settings are unavailable on this build."
+            color: Color.urgent
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.state === "serving" && probe.maxModelLen > 0
+            text: "Serving now: context window " + probe.maxModelLen
+              + " tokens — the model card's max_model_len, the number every fleet chat surface budgets against."
+            color: Color.foreground
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+          }
+
+          Text {
+            text: "Core"
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+          Repeater {
+            model: root.settingsInGroup("core")
+            SettingRow { entry: modelData }
+          }
+
+          Text {
+            text: "Generation"
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+          Repeater {
+            model: root.settingsInGroup("generation")
+            SettingRow { entry: modelData }
+          }
+
+          Text {
+            text: "Memory and KV"
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+          Repeater {
+            model: root.settingsInGroup("memory")
+            SettingRow { entry: modelData }
+          }
+
+          Text {
+            text: "Serving"
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+          Repeater {
+            model: root.settingsInGroup("serving")
+            SettingRow { entry: modelData }
+          }
+
+          Text {
+            text: "Switches"
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+          Repeater {
+            model: root.settingsInGroup("switches")
+            SettingRow { entry: modelData }
+          }
+
+          Text {
+            text: "Machine"
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+          Repeater {
+            model: root.settingsInGroup("machine")
+            SettingRow { entry: modelData }
+          }
+
+          Text {
+            text: "Advanced"
+            color: Color.accent
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+          Repeater {
+            model: root.settingsInGroup("advanced")
+            SettingRow { entry: modelData }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: root.settingsNotice !== ""
+            text: root.settingsNotice
+            color: Qt.darker(Color.foreground, 1.5)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            visible: probe.settingsPending > 0
+              && probe.state === "serving"
+
+            Text {
+              Layout.fillWidth: true
+              text: probe.settingsPending + " setting"
+                + (probe.settingsPending === 1 ? "" : "s")
+                + " changed since this serve started — the running serve still holds the values it launched with."
+              color: Color.foreground
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.Wrap
+            }
+            Button {
+              text: "Restart serve to apply"
+              enabled: !lifecycleProcess.running
+              onClicked: root.restartServe()
+            }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            visible: probe.settingsPending > 0
+              && probe.state !== "serving"
+            text: probe.settingsPending + " setting"
+              + (probe.settingsPending === 1 ? "" : "s")
+              + " stored — they apply at the next Start."
             color: Qt.darker(Color.foreground, 1.5)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap

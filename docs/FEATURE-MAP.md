@@ -154,11 +154,25 @@ today passes exactly four: `--host 127.0.0.1`, `--port 0`, `--port-file`,
 and the recipe itself (bin/tessera-serve). Groups below are ordered by
 how close they are to the panel.
 
+**Update (v0.13.0, 2026-12-03): SHIPPED.** The panel-control
+candidates in this section are controls now: the Serve
+settings group on the panel carries every serve flag as a
+typed setting (schema in bin/tessera-settings; the
+distributed family rides its guarded raw-flags field),
+applied by the guard at start and graded against
+serve-launch.json. The per-row "Surface" notes below are
+the pre-build record and stand as written; the shipped
+dispositions are the README's Serve settings section. The
+context window's bound is the model's own native context
+(config.json), not the size verdict — the size verdict
+grades fit (memory), the native context bounds length;
+the two were never the same number.
+
 ### 5a. Serving shape (panel control candidates)
 
 | Flag | What it does | Grade | Surface |
 | --- | --- | --- | --- |
-| `--max-model-len <tokens>` | Cap the context window | READ-IN-SOURCE (cli-json) | Panel control candidate: a context picker beside the recipe, bounded by the size verdict |
+| `--max-model-len <tokens>` | Cap the context window | READ-IN-SOURCE (cli-json) | SHIPPED v0.13.0: the Serve settings group's first control (serveCtx), floored at 2,048 by the plugin and ceilinged by the model's native context from its config.json |
 | `--slots <n>` | Concurrent answer slots | READ-IN-SOURCE (cli-json); size JSON carries slots | Panel control candidate with `--max-model-len`; the size probe already reasons in slots |
 | `--max-batch-rows <n>` | Batch width for prefill/decode | READ-IN-SOURCE | Not surfaced: tuning knob, dashboard could show it read-only from the start line |
 | `--task generate\|embed\|image` | Which task the server serves | READ-IN-SOURCE (cli-json) | Panel control candidate: the gate that makes /v1/embeddings and /v1/images/generations real (sections 2) |

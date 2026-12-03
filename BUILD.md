@@ -65,3 +65,158 @@ to the gate crew's, their record above untouched.
   qml-rig so the gate binds. The fleet index row
   (somacomarchy-plugins) moves to 0.12.2 — WITNESS's act,
   not this build's.
+
+## The serve settings surface — v0.13.0 (2026-12-03)
+
+Founder widening (2026-12-03 ~06:12 PT): "we need to be
+able to control all the tessera settings in a panel" — the
+context-window ask (~06:11 PT) generalized to the whole
+launch surface. Tree state at build time: this tranche
+was built in a tree also carrying the Infomarchy phase-4
+writer and the security-posture record (SOM-DOC-11073:
+docs/SECURITY-POSTURE.md, tests/test_posture.py, the
+probe's posture block) as uncommitted sibling work.
+Landing, as it fell: phase 4 committed first as v0.12.3
+(a2bd760), its commit also carrying this build's
+manifest/README edits (the 0.13.0 version line and the
+settings clauses rode with it — content as written, noted
+here for attribution); the posture artifacts and this
+settings build then land together as the v0.13.0 commit,
+graded by the combined suite on the merged bytes.
+
+- **Where the window was decided (as found).** Nowhere in
+  the plugin: `bin/tessera-serve` passed no
+  `--max-model-len`, and no recipe set one. The 4,096 was
+  the upstream serve's built-in default
+  (`frontend/serve/src/start.rs`, `Options::default()`),
+  reported back on the model card as `max_model_len`
+  (`frontend/serve/src/lib.rs`: `"max_model_len":
+  m.info.context`, with `Info.context` taken from the
+  option). The seam is therefore the launch flag the plugin
+  already owns: pass `--max-model-len <n>` at start and the
+  card — the consumers' capacity source — reports the new
+  window after restart, no consumer change.
+- **bin/tessera-settings (new).** The one schema for the
+  serve's launch surface (48 serve flags in the artifact's
+  checked-in `frontend/cli/cli.json`, defaults and value
+  shapes from `start.rs`): 39 typed settings + the recipe /
+  backend the panel already owned. Verbs: `list` (schema +
+  stored values + per-setting grading unset / pending /
+  applied against serve-launch.json + the model facts),
+  `set` / `unset` (validated writes to ui-state.json with
+  the tessera-ui-state discipline), `flags` (the guard's
+  launch inputs; a stored value that no longer validates
+  returns a named refusal instead of argv). Context guards:
+  floor 2,048 (the plugin's, named as such); ceiling = the
+  model's native context read from its own config.json
+  (card root → local dir → hf: snapshot → HF-cache tail
+  match), refused with the max and its source named; no
+  readable config → no invented ceiling, stated.
+- **bin/tessera-serve.** At start: flags + env from the
+  verb, a settings refusal refuses the start in the guard's
+  own honesty shape (says it, journals it, closes the trace
+  refused, exit 0, nothing spawned), and serve-launch.json
+  records {at, recipe, backend, pid, settings, flags, env}.
+  Stop removes the record (nothing is applied when nothing
+  runs). Every launch route (panel, contained seat, shell
+  service) rides this guard, so every route applies the
+  settings.
+- **bin/tessera-probe / Probe.qml.** The card's
+  `max_model_len` and `root` are surfaced (server.maxModelLen
+  / modelRoot — before this build the probe kept only the
+  card ids); the settings verb's `list` object is embedded
+  verbatim as `settings`, its facts as `modelFacts`. The
+  probe/verdict now reflects the applied values.
+- **Panel.qml — the Serve settings group.** Premise line,
+  the serving window read from the card, six sections
+  (Core / Generation / Memory and KV / Serving / Switches /
+  Machine / Advanced) of SettingRow controls in the panel's
+  own idioms (field+Set, checkable choice buttons, On/Off),
+  each labeled with its flag/env name, its artifact default,
+  and its grading; the context row carries the native max
+  with its source, the floor, and the serve default beside
+  the control. The verb's refusals print verbatim. A pending
+  change while serving offers **Restart serve to apply** —
+  stop chained into start inside the existing lifecycle
+  process's finisher; no new lifecycle machinery. Settings
+  writes never ride the station-prefixed saveUi route (one
+  serve per box).
+- **Not exposed, named.** Sampling defaults: the serve
+  accepts none (per-request only) — nothing to expose.
+  `--api-key`: not a panel control (secrets law;
+  bin/tessera-env is the shelf). `--host` / `--port` /
+  `--port-file`: fixed by the plugin's loopback +
+  port-file contract. The diagnostic TESSERA_ env family
+  (PROFILE, DUMP_SITES, CHECK, COSTS, EMULATE, …): engine
+  diagnostics, not serving settings. Recipe-level serve
+  config in recipe.toml: superseded for panel purposes by
+  the state route (the file route remains the artifact's
+  own, untouched).
+- **Fixtures (tests/test_settings.py, 13).** A stub
+  tesserax records argv/env and serves a card whose
+  max_model_len is the launched value: unset → no flag,
+  card 4096, launch record {}; serveCtx 8192 → argv
+  carries it, card 8192, probe maxModelLen 8192, setting
+  graded applied, a later 16384 graded pending while the
+  running card still reads 8192; env + raw-flag ordering;
+  both refusals at the verb (floor named; ceiling named
+  from a planted HF-cache config at 32,768, the at-max set
+  accepted); no-config → no invented ceiling; enum/floor
+  bounds; the extra-flags smuggle refusals; the guard
+  backstop (hand-edited ui-state at 999,999 → start
+  refused, stub never spawned, journal names it); probe
+  facts from the planted config; panel/probe structure.
+- **Grades, honestly.** Suite tally in the ship record.
+  The QML gate proves the surfaces instantiate under a
+  real Qt runtime; the settings group's look and feel on
+  the device remain the founder's box grade. On-box: the
+  first real restart at a new window (card read on OMEN)
+  is the acceptance act, unproven here.
+- **Ship tally (v0.13.0).** Suite on the final merged
+  bytes (settings + the SOM-DOC-11073 posture artifacts,
+  post-renumber): 60 tests green in the tree and 60/60
+  from a fresh clone of the ship tree, cloned beside the
+  qml-rig so the gate binds (13 new settings tests, 8
+  posture tests, on the v0.12.3 base). The fleet index
+  row (somacomarchy-plugins) moves to 0.13.0 — WITNESS's
+  act, not this build's.
+
+## Security posture audit — SOM-DOC-11073 (2026-12-03)
+
+- **Stamp renumber.** This record shipped through the
+  settings build below at the parent's direction. Its
+  original stamp, SOM-DOC-11072, collided with the Forma
+  Wire infographic's (the parallel race: both assigned in
+  the same hour, each ledger-verified free in its own
+  act); the infographic keeps 11072 and this doc is
+  renumbered to SOM-DOC-11073 across every carrier (Ghost
+  header, self-reference, the probe's posture block, the
+  posture tests, this section), recorded in
+  STAMP-LEDGER.md in the same act.
+- **The audit (docs/SECURITY-POSTURE.md).** Founder questions
+  2026-12-03 ~06:16 PT — is the local Qwen calling home, and what
+  can Tessera reach on the system. REA at the pin the box runs
+  (kindlingai/tessera v0.4.20, d2b4fc54), full-sweep method stated
+  in the doc. Headline: while serving, the serve makes no outbound
+  calls and its crate carries no HTTP client; every egress act in
+  the binary is an operator-triggered fetch (HF weights on cache
+  miss only; the vendor catalog GET never fires for the builtin
+  qwen3-0.6b; the plugin's install act is a vendor curl|sh, named
+  plainly). The served model is a safetensors HF snapshot, not a
+  GGUF — the correction is printed at full size in the doc, with
+  the weakest link beside it (no content-hash verification of
+  downloaded weights found at the pin).
+- **The posture block.** bin/tessera-probe's JSON gains a
+  `posture` object — the audit as data (bind, serve user read
+  live, upstream pin, default-model provenance, the three egress
+  acts that can leave the box under fleet wiring, the telemetry
+  and tool-execution verdicts). The Infomarchy incorporation
+  reads it from there. tests/test_posture.py (8 tests) holds the
+  block's bind host equal to bin/tessera-serve's launch line.
+- **Ship state.** Suite 60/60 in this tree; clone proof on
+  pristine HEAD + this build's three artifacts only: 42/42 (the
+  baseline's one stated skip). No version bump here: the probe
+  file also carries the settings build's in-flight work, so this
+  build's files (docs/SECURITY-POSTURE.md, the probe block,
+  tests/test_posture.py, this section) land with that build's
+  pending ship rather than seizing its commit.
