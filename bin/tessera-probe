@@ -244,6 +244,23 @@ if [[ -f $state_dir/ui-state.json ]]; then
   ui_state="$(jq -c '.' "$state_dir/ui-state.json" 2>/dev/null || echo '{}')"
 fi
 
+# The lane's TALK verdict (forma 0.4.4's contract, carried by
+# bin/tessera-lane): the cached block from the last talk
+# check, with its age. The probe never runs the talk
+# exchange itself — a poll timer must not generate on the
+# model — it reads the cache the operator's acts (panel
+# open, Talk check, a serve start) refresh. No cache is a
+# stated "unchecked" block, never a fabricated verdict.
+lane='{"state":"unchecked","port":8080,"model":null,"reason":"the lane verb did not answer","remedy":null,"log":null,"checkedAt":null,"ageSec":null}'
+here="$(cd "$(dirname "$0")" && pwd)"
+if [[ -x $here/tessera-lane ]]; then
+  lane_out="$("$here/tessera-lane" status 2>/dev/null || echo '')"
+  if [[ -n $lane_out ]]; then
+    lane="$(printf '%s' "$lane_out" | jq -c '.' 2>/dev/null \
+      || echo "$lane")"
+  fi
+fi
+
 jq -n \
   --arg binary "$bin" \
   --arg version "$version" \
@@ -264,6 +281,7 @@ jq -n \
   --argjson memCount "${mem_count:-0}" \
   --argjson uiState "$ui_state" \
   --argjson station "$station" \
+  --argjson lane "$lane" \
   '{binary: (if $binary == "" then null else $binary end),
     version: (if $version == "" then null else $version end),
     server: {up: $up, port: $port, models: $models,
@@ -280,4 +298,5 @@ jq -n \
     convoTail: $convoTail,
     memCount: $memCount,
     ui: $uiState,
-    station: $station}'
+    station: $station,
+    lane: $lane}'

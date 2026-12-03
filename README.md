@@ -633,6 +633,24 @@ Tessera: MIT, © 2026 Matt Mastracci — full attribution in `NOTICE`.
 This version contains no copied Tessera code; it invokes the external
 binary and its documented local API.
 
+## The lane talk verdict (v0.12.2)
+
+`bin/tessera-lane` carries forma 0.4.4's connection contract
+at the lane's source: health, the model named, then the TALK
+check (one bounded minimal exchange through the serve's own
+chat path) plus the serve-log read. The lane grades
+`serving` only when the exchange answers,
+`unreachable-model` when health answers but the model
+cannot be talked to, `down` with its reason — the same
+words forma and conversation grade it with, so the fleet's
+surfaces never disagree. The verdict is cached in the
+tessera state dir (`lane-state.json`) with its age; the
+probe carries it; the panel header and the contained seat
+show it. It refreshes on panel open, on the Talk check
+press, and after a serve start or stop — never on the
+probe's 15s poll timer, because the check is a real model
+generation.
+
 ## Container registration (v0.12.1, SOM-DOC-11054/11056)
 
 The panel now carries a `chat-surface.json` registration and a

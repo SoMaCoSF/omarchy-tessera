@@ -82,6 +82,57 @@ Item {
     }
   }
 
+  // The lane's TALK verdict (forma 0.4.4's contract, cached
+  // by bin/tessera-lane): "serving" only when a real minimal
+  // exchange with the model returned an answer;
+  // "unreachable-model" when health answers but the model
+  // cannot be talked to; "down" with the reason; "unchecked"
+  // until the first check runs. The probe's `state` above is
+  // health-grade (the 15s poll); the lane verdict refreshes
+  // on the operator's acts — panel open, the Talk check
+  // press, a serve start — never on the poll timer, because
+  // the check is a real model generation. Its age rides
+  // along.
+  readonly property var lane: status && status.lane ? status.lane : null
+  readonly property string laneState: lane && lane.state
+    ? String(lane.state) : "unchecked"
+  readonly property string laneModel: lane && lane.model
+    ? String(lane.model) : ""
+  readonly property string laneReason: lane && lane.reason
+    ? String(lane.reason) : ""
+  readonly property string laneCheckedAt: lane && lane.checkedAt
+    ? String(lane.checkedAt) : ""
+
+  property bool laneCheckRunning: false
+  readonly property string lanePath: pluginDir + "bin/tessera-lane"
+
+  Process {
+    id: laneProcess
+    running: false
+    command: [root.lanePath, "check"]
+
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.laneCheckRunning = false
+        root.refresh()
+      }
+    }
+    onRunningChanged: if (!running && root.laneCheckRunning) {
+      root.laneCheckRunning = false
+      root.refresh()
+    }
+  }
+
+  // One talk check, on the operator's act. The verdict lands
+  // in the lane cache; the refresh that follows shows it.
+  function runLaneCheck() {
+    if (!laneProcess.running) {
+      laneCheckRunning = true
+      laneProcess.running = true
+    }
+  }
+
   // Convenience views over the raw status, used by both surfaces.
   readonly property var server: status && status.server ? status.server : null
   readonly property var models: server && server.models ? server.models : []

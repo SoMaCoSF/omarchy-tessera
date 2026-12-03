@@ -55,6 +55,12 @@ Item {
     intervalSec: 15
   }
 
+  // Opening the seat runs one talk check, so the verdict
+  // below is fresh from the operator's own act (the check
+  // is a real model generation; it never rides the probe's
+  // poll timer).
+  Component.onCompleted: probe.runLaneCheck()
+
   readonly property bool serving: probe.state === "serving"
   readonly property bool canStart: probe.state === "stopped"
     && !probe.starting
@@ -162,6 +168,29 @@ Item {
         wrapMode: TextEdit.Wrap
       }
 
+      // The talk verdict (forma 0.4.4's contract,
+      // bin/tessera-lane): health answering is not the model
+      // answering — this line is the exchange's own evidence,
+      // with its age. "serving" is claimed only when a real
+      // minimal exchange returned an answer.
+      TextEdit {
+        Layout.fillWidth: true
+        text: "Talk — " + probe.laneState
+          + (probe.laneState === "serving"
+              ? " — a minimal exchange with "
+                + (probe.laneModel || "the model") + " answered"
+              : probe.laneReason
+                ? " — " + probe.laneReason : "")
+          + (probe.laneCheckedAt
+              ? " · checked " + probe.laneCheckedAt : "")
+        readOnly: true
+        selectByMouse: true
+        color: probe.laneState === "serving" ? "#C9A227"
+          : Color.foreground
+        font.pixelSize: Style.font.body
+        wrapMode: TextEdit.Wrap
+      }
+
       TextEdit {
         Layout.fillWidth: true
         visible: !!probe.hostLine || !!probe.gpuLine
@@ -195,6 +224,11 @@ Item {
           enabled: !root.serveBusy
             && (serving || root.canStart)
           onClicked: root.toggleServe()
+        }
+        Button {
+          text: probe.laneCheckRunning ? "Checking…" : "Talk check"
+          enabled: !probe.laneCheckRunning
+          onClicked: probe.runLaneCheck()
         }
         TextEdit {
           Layout.fillWidth: true

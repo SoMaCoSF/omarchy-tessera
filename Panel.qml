@@ -200,6 +200,12 @@ Item {
     intervalSec: 10
   }
 
+  // Opening the panel runs one talk check, so the lane
+  // verdict the header carries is fresh from the operator's
+  // own act (the check is a real model generation; it never
+  // rides the probe's poll timer).
+  Component.onCompleted: probe.runLaneCheck()
+
   Process {
     id: lifecycleProcess
     running: false
@@ -208,6 +214,10 @@ Item {
       onStreamFinished: function (text) {
         root.notice = String(text || "").trim()
         probe.refresh()
+        // A serve start/stop changes what the lane can do:
+        // re-run the talk check so the verdict follows the
+        // lifecycle instead of predating it.
+        probe.runLaneCheck()
       }
     }
   }
@@ -581,6 +591,11 @@ Item {
         Text {
           Layout.fillWidth: true
           text: probe.state === "serving" ? "serving on 127.0.0.1:" + probe.port
+              + " · talk " + (probe.laneState === "serving"
+                  ? "serving"
+                  : probe.laneState === "unreachable-model"
+                    ? "unreachable — the model does not answer"
+                    : probe.laneState)
             : probe.state === "missing" ? "tesserax not installed"
             : probe.state === "stopped" ? "installed, server stopped"
             : "probing …"
