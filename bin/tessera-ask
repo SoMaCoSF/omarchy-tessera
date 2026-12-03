@@ -31,6 +31,175 @@ perf_record() {
   fi
 }
 
+# ------------------------------------------------------------ infomarchy
+# The token tie-in (SOM-DOC-11071 phase 4): Infomarchy's USAGE
+# tracker is a reader, not an endpoint — its collector (nixfred/
+# infomarchy, pinned 13cc1f9, collector.ts agentsUsage() /
+# normalizeUsage()) projects every <state>/omarchy/agents/usage/
+# <id>.json into the desk's USAGE & LIMITS card. Each agent owns
+# its own file; this surface owns "somacomarchy-tessera".
+# tessera-ask keeps the cumulative ledger in its own state dir
+# (usage-ledger.json beside mem.jsonl) and rewrites the
+# projection whole, atomically, on every completed ask — the
+# same posture as forma-chat's writer and Omarchy's own
+# per-agent collectors. Behind the tracker's presence: no
+# plugin seated and no infomarchy state dir, no write happens,
+# the ask is unaffected, and the skip is receipted on the ask's
+# own mem record ({written: false, reason}), as is a lane that
+# reported no usage; a failed write receipts its reason and
+# never fails the ask.
+#
+# Window pressure does NOT ride this projection: the ask path
+# reads only the model's id from GET /v1/models — it never
+# reads a model card (no capacity), computes no prompt estimate
+# and no answer budget (max_tokens is a fixed 2048 in the
+# request body). The projection is therefore totals-only:
+# limits [] and the local-totals status text. Named seam,
+# SOM-DOC-11071 phase 4: if the ask path ever learns the
+# window, the WINDOW meter forma-chat carries applies here.
+infomarchy_state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+infomarchy_id="somacomarchy-tessera"
+
+infomarchy_present() {
+  local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+  [[ -d "$config_home/omarchy/plugins/nixfred.infomarchy" ]] \
+    || [[ -d "$infomarchy_state_home/infomarchy" ]]
+}
+
+# record_infomarchy_usage <model> <prompt_tokens> <completion_tokens>
+# Folds one completed ask into the tracker projection and echoes
+# the receipt JSON on stdout. Never fails the ask.
+record_infomarchy_usage() {
+  local model="$1" pin="$2" pout="$3"
+  [[ $pin =~ ^[0-9]+$ ]] || pin=""
+  [[ $pout =~ ^[0-9]+$ ]] || pout=""
+  if ! infomarchy_present; then
+    printf '%s' '{"written":false,"reason":"tracker absent"}'
+    return 0
+  fi
+  if [[ -z $pin && -z $pout ]]; then
+    printf '%s' '{"written":false,"reason":"lane reported no usage"}'
+    return 0
+  fi
+  pin="${pin:-0}"
+  pout="${pout:-0}"
+  local state_dir="$infomarchy_state_home/omarchy/tessera"
+  local ledger="$state_dir/usage-ledger.json"
+  local usage_dir="$infomarchy_state_home/omarchy/agents/usage"
+  local file="$usage_dir/$infomarchy_id.json"
+  local today updated current='{}' result
+  today="$(date +%F)"
+  updated="$(date -Is)"
+  if [[ -f $ledger ]]; then
+    current="$(jq -c 'if type == "object" then . else {} end' \
+      "$ledger" 2>/dev/null || echo '{}')"
+  fi
+  # One jq fold, forma's ledger discipline: day roll pushes the
+  # finished day into recentDays (capped at 31); one session per
+  # local day with at least one completed ask (v1 grain — the
+  # verb is invoked per ask and cannot see panel sessions).
+  if ! result="$(jq -cn \
+      --argjson cur "$current" \
+      --arg model "$model" \
+      --argjson pin "$pin" --argjson pout "$pout" \
+      --arg today "$today" --arg updated "$updated" \
+      --arg id "$infomarchy_id" --arg file "$file" '
+    ($cur) as $L
+    | (if ($L.models | type) == "object" then $L.models else {} end)
+        as $models0
+    | (if ($L.recentDays | type) == "array" then $L.recentDays
+       else [] end) as $recent0
+    | (if $L.day != $today then
+         {todayPrompts: 0, todayTotalTokens: 0,
+          todayDayCounted: false,
+          totalPrompts: ($L.totalPrompts // 0),
+          totalSessions: ($L.totalSessions // 0),
+          recent: (if ($L.day and (($L.todayTotalTokens // 0) > 0))
+                   then ([$recent0[]
+                          | select(.date != $L.day)]
+                         + [{date: $L.day,
+                             messageCount: $L.todayTotalTokens}])
+                   else $recent0 end),
+          models: ($models0 | map_values(.todayTokens = 0))}
+       else
+         {todayPrompts: ($L.todayPrompts // 0),
+          todayTotalTokens: ($L.todayTotalTokens // 0),
+          todayDayCounted: ($L.todayDayCounted // false),
+          totalPrompts: ($L.totalPrompts // 0),
+          totalSessions: ($L.totalSessions // 0),
+          recent: $recent0, models: $models0}
+       end) as $R
+    | ($R.models[$model]
+       // {inputTokens: 0, outputTokens: 0, todayTokens: 0,
+           sessions: 0}) as $e0
+    | {day: $today,
+       todayPrompts: ($R.todayPrompts + 1),
+       totalPrompts: ($R.totalPrompts + 1),
+       todayTotalTokens: ($R.todayTotalTokens + $pin + $pout),
+       todayDayCounted: true,
+       totalSessions: (if $R.todayDayCounted
+                       then $R.totalSessions
+                       else $R.totalSessions + 1 end),
+       models: ($R.models + {($model): {
+         inputTokens: (($e0.inputTokens // 0) + $pin),
+         outputTokens: (($e0.outputTokens // 0) + $pout),
+         todayTokens: (($e0.todayTokens // 0) + $pin + $pout),
+         sessions: (if $R.todayDayCounted
+                    then ($e0.sessions // 0)
+                    else ($e0.sessions // 0) + 1 end)}}),
+       recentDays: (([$R.recent[] | select(.date != $today)]
+                     + [{date: $today,
+                         messageCount: ($R.todayTotalTokens
+                                        + $pin + $pout)}])
+                    | .[-31:])} as $led
+    | {ledger: $led,
+       projection: {
+         schemaVersion: 1,
+         id: $id,
+         name: "Tessera panel",
+         ready: true,
+         limits: [],
+         todayPrompts: $led.todayPrompts,
+         totalPrompts: $led.totalPrompts,
+         todaySessions: (if $led.todayPrompts > 0 then 1 else 0 end),
+         totalSessions: $led.totalSessions,
+         todayTotalTokens: $led.todayTotalTokens,
+         todayTokensByModel: ($led.models
+           | map_values(.todayTokens // 0)),
+         modelUsage: ($led.models | map_values({
+           inputTokens: (.inputTokens // 0),
+           outputTokens: (.outputTokens // 0),
+           cacheReadInputTokens: 0,
+           cacheCreationInputTokens: 0})),
+         modelSessions: ($led.models
+           | map_values(.sessions // 0)),
+         recentDays: $led.recentDays,
+         usageStatusText: ("local session totals from the "
+           + "Tessera lane; not subscription limits"),
+         updatedAt: $updated},
+       receipt: {written: true, file: $file, model: $model,
+                 inputTokens: $pin, outputTokens: $pout}}
+  ' 2>/dev/null)"; then
+    printf '%s' '{"written":false,"reason":"write failed: ledger fold failed"}'
+    return 0
+  fi
+  local ltmp="$ledger.tmp.$$" ptmp="$file.tmp.$$"
+  if ! mkdir -p "$state_dir" "$usage_dir" 2>/dev/null \
+      || ! printf '%s' "$result" | jq -c '.ledger' > "$ltmp" \
+      || ! mv "$ltmp" "$ledger"; then
+    rm -f "$ltmp" "$ptmp"
+    printf '%s' '{"written":false,"reason":"write failed: ledger write failed"}'
+    return 0
+  fi
+  if ! printf '%s' "$result" | jq -c '.projection' > "$ptmp" \
+      || ! mv "$ptmp" "$file"; then
+    rm -f "$ptmp"
+    printf '%s' '{"written":false,"reason":"write failed: projection write failed"}'
+    return 0
+  fi
+  printf '%s' "$result" | jq -c '.receipt'
+}
+
 # Best-effort billing trace (bin/tessera-perf trace-*;
 # docs/BILLING-TRACES.md, SOM-DOC-10983); never blocks the ask.
 # trace_begin mints the trace at submission and echoes its uuid (or
@@ -159,6 +328,11 @@ close_args=(--wall-ms "$wall_ms")
 [[ -n $ptokens ]] && close_args+=(--tokens-in "$ptokens" --cost-grade measured)
 [[ -n $ctokens ]] && close_args+=(--tokens-out "$ctokens")
 
+# Infomarchy projection (SOM-DOC-11071 phase 4): fold this
+# completed ask's usage into the tracker's file; the receipt
+# rides this ask's mem record below, on both reply paths.
+infomarchy_receipt="$(record_infomarchy_usage "$model" "$ptokens" "$ctokens")"
+
 if [[ -z $reply ]]; then
   trace_end "$trace_id" --outcome failed \
     --failure-mode "empty reply (finish_reason: ${finish:-unknown})" \
@@ -166,11 +340,13 @@ if [[ -z $reply ]]; then
   echo "tessera-ask: empty reply (finish_reason: ${finish:-unknown}) — if it says length, the generation budget was spent inside the model's reasoning; ask again or ask something narrower"
   mem_record ask "ask · $model — empty reply (finish_reason: ${finish:-unknown})" \
     "$(jq -n --arg m "$model" --arg p "${prompt:0:240}" \
-       '{model: $m, prompt: $p, reply: null}' 2>/dev/null || echo '{}')"
+       --argjson infomarchy "$infomarchy_receipt" \
+       '{model: $m, prompt: $p, reply: null, infomarchy: $infomarchy}' 2>/dev/null || echo '{}')"
   exit 0
 fi
 trace_end "$trace_id" --outcome ok "${close_args[@]}"
 printf '%s\n' "$reply"
 mem_record ask "ask · $model — ${prompt:0:120}" \
   "$(jq -n --arg m "$model" --arg p "${prompt:0:240}" --arg r "${reply:0:400}" \
-     '{model: $m, prompt: $p, reply: $r}' 2>/dev/null || echo '{}')"
+     --argjson infomarchy "$infomarchy_receipt" \
+     '{model: $m, prompt: $p, reply: $r, infomarchy: $infomarchy}' 2>/dev/null || echo '{}')"

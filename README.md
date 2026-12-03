@@ -669,3 +669,91 @@ belongs to the Memory surface. The full panel (install,
 machine checks, the desk, the ask field) stays standalone in
 v1. QML rendering is UNVERIFIED until the box, the fleet's
 standing grade.
+
+## The Infomarchy token writer (v0.12.3, SOM-DOC-11071 phase 4)
+
+`bin/tessera-ask` is now a writer for the Infomarchy desk's
+USAGE & LIMITS card, in the same shape as forma-chat's writer:
+on every completed ask, the lane's reported usage
+(`usage.prompt_tokens` / `usage.completion_tokens`, already
+extracted for the perf record) folds into tessera-ask's own
+cumulative ledger (`usage-ledger.json` in the tessera state
+dir; day roll into `recentDays`, capped at 31; one session
+per local day with at least one completed ask, the v1 grain)
+and the projection is rewritten whole, atomically, at
+`$XDG_STATE_HOME/omarchy/agents/usage/somacomarchy-tessera.json`
+— the file Infomarchy's collector projects through
+`normalizeUsage()`, row name "Tessera panel". The write
+happens only when the tracker is seated (the
+`nixfred.infomarchy` plugin dir or the infomarchy state dir
+exists). Absent tracker, a payload with no usage, or a failed
+write: the ask is unaffected and the outcome is receipted on
+the ask's own mem record (`body.infomarchy`:
+`{written: true, file, model, inputTokens, outputTokens}` or
+`{written: false, reason}` — "tracker absent" / "lane
+reported no usage" / the write failure).
+
+Totals only, by evidence: the ask path reads just the model
+id from `GET /v1/models` — no model card, no window
+capacity, no prompt estimate, no computed answer budget — so
+the projection carries `limits: []` and the status text
+"local session totals from the Tessera lane; not
+subscription limits". If the ask path ever learns the
+window, forma-chat's WINDOW meter is the shape to carry.
+
+## Serve settings (v0.13.0)
+
+Every setting the `tesserax serve` launch accepts is a
+panel control now — the **Serve settings** group under the
+Server group — and none of them requires editing a file by
+hand. The schema lives in one place, `bin/tessera-settings`,
+which the panel edits through and the serve guard applies
+from: values are stored in `ui-state.json` (the plugin's own
+state route, global keys — the serve is one per box), the
+guard passes them as launch flags / `TESSERA_` env at start
+and records what it applied in `serve-launch.json`, and the
+probe surfaces the result, including the model card's
+`max_model_len` — the served context window every fleet
+chat surface budgets against.
+
+**The context window is item 1.** The 4,096 tokens the lane
+shipped with were never the model's limit and never a
+plugin choice: they are the upstream serve's own built-in
+default (`Options::default().max_model_len` in
+`frontend/serve/src/start.rs`), which the launch simply
+never overrode. The setting passes `--max-model-len` at
+start; after a restart the model card reports the new
+window and every consumer (forma-chat's clamp, ryd-chat)
+reads it from the card with no change of their own. Two
+guards, both enforced at the setting and again at the
+guard: a window below the plugin's floor of **2,048**
+tokens refuses with the floor named (a smaller window
+cannot hold a fleet surface prompt, measured 761–1,104
+tokens, plus an answer), and a window above the model's
+**native context** refuses with the max named — the native
+max is read from the model's own `config.json`
+(`max_position_embeddings`, via the serving card's `root`,
+a local model dir, or the HF cache snapshot), never
+guessed; when no config is readable on the box, the panel
+says so beside the control and no ceiling is enforced.
+
+The rest of the surface, all restart-to-apply (they are
+launch inputs; the panel offers **Restart serve to apply**
+through the existing Start/Stop verbs when a change is
+pending): slots and task; guided decoding, prefix reuse,
+draft/speculation/MTP, weight dtype, manifest; KV dtype,
+cache tokens, keep policy, batch rows, partial layers; max
+connections, priority, swap quantum, kernel cache, served
+name, CORS origin; the lowering/strictness switches; the
+`TESSERA_DEVICE` / `TESSERA_LANES` / `TESSERA_MEMORY`
+machine knobs; and Advanced raw fields for the repeatable
+specs (`--dtype`, `--shape`, `--kv-store`, `--also`) plus a
+guarded extra-flags field that carries the distributed
+family (`--rank`, `--peers`, `--parts`, `--verbs`,
+`--ring`, `--sums`, `--sum-wire`, `--moe`) and refuses any
+flag a typed control owns. Not panel controls, by law:
+`--host` / `--port` / `--port-file` (the plugin's loopback
++ kernel-port contract), `--api-key` (the panel never takes
+a secret; `bin/tessera-env` is the shelf), and sampling
+defaults — the serve accepts none; temperature and friends
+are per-request, so there is nothing to expose.
