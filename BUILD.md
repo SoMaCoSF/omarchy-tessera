@@ -57,3 +57,11 @@ to the gate crew's, their record above untouched.
   the lane fixtures prove the contract against a stub
   serve. On-box talk against the real Qwen serve is the
   founder's box grade, unproven here.
+
+- **Ship tally (combined v0.12.2).** Suite on the final
+  bytes: 34 tests green in the tree (27 at v0.12.1 + 7 new
+  lane tests; the gate ran, not skipped) and 34/34 from a
+  fresh clone of the pushed head 9c22d1c, cloned beside the
+  qml-rig so the gate binds. The fleet index row
+  (somacomarchy-plugins) moves to 0.12.2 — WITNESS's act,
+  not this build's.
